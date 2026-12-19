@@ -1,7 +1,7 @@
 # Pala V2 — Project contract
 
 Confirmed by the project owner on 19 December 2026 (IST).
-Status: scope, acceptance tests, tool choices, hot zones and evaluation plan approved on 19 December 2026. Start a fresh local project. The release tests have not yet been run against an application.
+Status: Phase 0 foundation and Phase 1B weather ingestion/validation (`T03`, `T06` on Churu WMO 42170) completed on 19 December 2026. Physical-device `T01`, `T02`, `T04`, `T05`, `T07`, `T08`, and `T09` remain `BLOCKED` pending review and implementation approval.
 
 ## Outcome
 
