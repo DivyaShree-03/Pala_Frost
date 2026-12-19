@@ -1,0 +1,66 @@
+{
+  "T01": {
+    "status": "BLOCKED",
+    "source_fingerprint": "",
+    "checked_at": "",
+    "summary": "Not tested",
+    "artifacts": []
+  },
+  "T02": {
+    "status": "BLOCKED",
+    "source_fingerprint": "",
+    "checked_at": "",
+    "summary": "Not tested",
+    "artifacts": []
+  },
+  "T03": {
+    "status": "BLOCKED",
+    "source_fingerprint": "",
+    "checked_at": "",
+    "summary": "Not tested",
+    "artifacts": []
+  },
+  "T04": {
+    "status": "BLOCKED",
+    "source_fingerprint": "",
+    "checked_at": "",
+    "summary": "Not tested",
+    "artifacts": []
+  },
+  "T05": {
+    "status": "BLOCKED",
+    "source_fingerprint": "",
+    "checked_at": "",
+    "summary": "Not tested",
+    "artifacts": []
+  },
+  "T06": {
+    "status": "BLOCKED",
+    "source_fingerprint": "",
+    "checked_at": "",
+    "summary": "Not tested",
+    "artifacts": []
+  },
+  "T07": {
+    "status": "BLOCKED",
+    "source_fingerprint": "",
+    "checked_at": "",
+    "summary": "Not tested",
+    "artifacts": []
+  },
+  "T08": {
+    "status": "BLOCKED",
+    "source_fingerprint": "",
+    "checked_at": "",
+    "summary": "Not tested",
+    "artifacts": []
+  },
+  "T09": {
+    "status": "BLOCKED",
+    "source_fingerprint": "",
+    "checked_at": "",
+    "summary": "No user trials yet",
+    "artifacts": [],
+    "trials": []
+  }
+}

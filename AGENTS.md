@@ -1,0 +1,5 @@
+# Pala V2 agent contract
+
+Read PROJECT.md, TEST.md, and .agents/skills/pala-mvp-eval/SKILL.md before changing this project. This is a new, isolated project; do not read/copy code from or modify the original WinterHacks repository. Use only approved scope. Anytime I'm working in a hot zone, double check with me. Show the specific proposed change and tests, ask approval, and wait before implementing it. Approval of a phase is not approval of arbitrary future threshold, location, source or recommendation changes.
+
+Keep all user-facing data honest; never turn synthetic fixtures or replay into live alerts. Never install global tools, open a public tunnel, create external resources, transmit secrets, push the original repo, or use AWS/Telegram. Keep cloud/ as an empty boundary. Use a local branch and commit only after tests. Distinguish real PASS, FAIL and BLOCKED (see TEST.md); don't change tests simply to pass. Use brief progress reports and avoid unnecessary loops. Once the approved release rows pass, stop. If a required external or human verification is unavailable, report BLOCKED.
