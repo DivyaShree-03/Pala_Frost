@@ -284,6 +284,36 @@ class T05AlertInboxTests(unittest.TestCase):
                 else:
                     os.environ["PALA_PHASE1B_DB_PATH"] = old_p1b_db
 
+    def test_atomic_concurrent_alert_deduplication(self) -> None:
+        from concurrent.futures import ThreadPoolExecutor
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "concurrent.sqlite3"
+
+            def worker(_i: int) -> tuple[bool, bool, str]:
+                out = create_test_fixture_alert(
+                    db,
+                    location_id=CHURU_STATION.station_id,
+                    location_name=CHURU_STATION.name,
+                    night_date="2026-12-20",
+                    night_window_ist="2026-12-19 18:00 IST – 2026-12-20 08:00 IST",
+                    night_window_start_utc="2026-12-19T12:30:00Z",
+                    night_window_end_utc="2026-12-20T02:30:00Z",
+                )
+                assert out.alert is not None
+                return out.created, out.deduplicated, out.alert.alert_id
+
+            with ThreadPoolExecutor(max_workers=8) as pool:
+                results = list(pool.map(worker, range(8)))
+
+            created_count = sum(1 for c, _, _ in results if c)
+            dedup_count = sum(1 for _, d, _ in results if d)
+            ids = {aid for _, _, aid in results}
+            self.assertEqual(created_count, 1)
+            self.assertEqual(dedup_count, 7)
+            self.assertEqual(len(ids), 1)
+            self.assertEqual(len(list_alerts(db, mode="TEST")), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

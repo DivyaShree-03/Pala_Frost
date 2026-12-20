@@ -1,9 +1,10 @@
-"""Pala V2 FastAPI backend: Phase 0 health + Phase 2 T04 assessment & T05 alert inbox."""
+"""Pala V2 FastAPI backend: Phase 0-3 local API (T02, T03, T04, T05, T06, T08)."""
 from __future__ import annotations
 
 import json
 import os
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import closing
 from dataclasses import asdict
 from datetime import date, datetime, timedelta, timezone
@@ -30,8 +31,11 @@ from app.weather.ingestion import (
     fetch_open_meteo_live_forecast,
     night_utc_bounds,
 )
+from app.weather.location import evaluate_gps_location
+from app.weather.market import get_mustard_market_info
 from app.weather.stations import CHURU_STATION, FORECAST_MODELS, PILOT_LOCATIONS
 from app.weather.store import (
+    init_weather_db,
     load_forecast_points,
     load_observation_map,
     save_forecast_points,
@@ -47,10 +51,17 @@ DEFAULT_CORS_ORIGINS = [
     "http://localhost",
     "capacitor://localhost",
 ]
+LIVE_CACHE_MINUTES = 15
 
 
 class ReadToggleBody(BaseModel):
     is_read: bool = True
+
+
+class GpsCheckBody(BaseModel):
+    latitude: float | None = None
+    longitude: float | None = None
+    accuracy_m: float | None = None
 
 
 def get_db_path() -> Path:
@@ -104,11 +115,32 @@ def current_ist_night_date(now_utc: datetime | None = None) -> date:
     return now_ist.date() + timedelta(days=1)
 
 
+def _fresh_cached_live_points(db_path: Path, now_utc: datetime) -> list[ForecastPoint] | None:
+    if not db_path.is_file():
+        return None
+    init_weather_db(db_path)
+    pts = load_forecast_points(db_path, CHURU_STATION.station_id, "live_forecast")
+    if not pts:
+        return None
+    cutoff = now_utc - timedelta(minutes=LIVE_CACHE_MINUTES)
+    fresh: list[ForecastPoint] = []
+    for p in pts:
+        try:
+            f_dt = datetime.fromisoformat(p.fetched_at_utc.replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        if f_dt >= cutoff:
+            fresh.append(p)
+    if len({p.model_id for p in fresh}) < len(FORECAST_MODELS):
+        return None
+    return fresh
+
+
 def create_app() -> FastAPI:
     app = FastAPI(
         title="Pala V2 Local API",
-        version="0.2.0-phase2",
-        description="Local-only Pala V2 API (Phase 2 T04/T05). No AWS or Telegram dependency.",
+        version="0.3.0-phase3",
+        description="Local-only Pala V2 API (Phase 3). No AWS or Telegram dependency.",
     )
     app.add_middleware(
         CORSMiddleware,
@@ -124,7 +156,7 @@ def create_app() -> FastAPI:
         payload = {
             "status": "ok" if db_ok else "degraded",
             "service": "pala-v2-backend",
-            "phase": "phase-2",
+            "phase": "phase-3",
             "timestamp_utc": datetime.now(timezone.utc).isoformat(),
             "database": {
                 "engine": "sqlite",
@@ -139,25 +171,61 @@ def create_app() -> FastAPI:
     def get_locations() -> dict:
         return {
             "locations": [asdict(loc) for loc in PILOT_LOCATIONS],
-            "gps_mapping_status": "deferred_pending_approval",
+            "gps_mapping_rule": {
+                "max_effective_radius_km": 10.0,
+                "max_accuracy_m": 1000.0,
+                "requires_confirmation": True,
+                "auto_assign": False,
+            },
         }
 
+    @app.post("/api/locations/check-gps")
+    def post_check_gps(body: GpsCheckBody) -> dict:
+        result = evaluate_gps_location(
+            latitude=body.latitude,
+            longitude=body.longitude,
+            accuracy_m=body.accuracy_m,
+        )
+        return asdict(result)
+
     @app.get("/api/assessment/churu/live")
-    def get_churu_live_assessment() -> dict:
+    def get_churu_live_assessment(refresh: bool = Query(default=False)) -> dict:
         now_utc = datetime.now(timezone.utc)
         target_date = current_ist_night_date(now_utc)
+        db_path = get_db_path()
+
         fetched_points: list[ForecastPoint] = []
         fetch_errors: list[dict[str, str]] = []
-        for model in FORECAST_MODELS:
-            try:
-                pts = fetch_open_meteo_live_forecast(CHURU_STATION, model.model_id, forecast_days=2)
-                fetched_points.extend(pts)
-            except WeatherIngestionError as exc:
-                fetch_errors.append({"model_id": model.model_id, "error": str(exc)})
+        used_cache = False
 
-        db_path = get_db_path()
-        if fetched_points:
-            save_forecast_points(db_path, fetched_points)
+        if not refresh:
+            cached = _fresh_cached_live_points(db_path, now_utc)
+            if cached is not None:
+                fetched_points = cached
+                used_cache = True
+
+        if not used_cache:
+            with ThreadPoolExecutor(max_workers=len(FORECAST_MODELS)) as pool:
+                future_map = {
+                    pool.submit(
+                        fetch_open_meteo_live_forecast,
+                        CHURU_STATION,
+                        model.model_id,
+                        2,
+                    ): model.model_id
+                    for model in FORECAST_MODELS
+                }
+                for fut in as_completed(future_map):
+                    m_id = future_map[fut]
+                    try:
+                        fetched_points.extend(fut.result())
+                    except WeatherIngestionError as exc:
+                        fetch_errors.append({"model_id": m_id, "error": str(exc)})
+                    except Exception as exc:
+                        fetch_errors.append({"model_id": m_id, "error": str(exc)})
+
+            if fetched_points:
+                save_forecast_points(db_path, fetched_points)
 
         assessment = assess_night_forecast(
             station=CHURU_STATION,
@@ -176,6 +244,7 @@ def create_app() -> FastAPI:
         return {
             "assessment": asdict(assessment),
             "fetch_errors": fetch_errors,
+            "used_cache": used_cache,
             "alert_outcome": asdict(alert_outcome),
         }
 
@@ -251,6 +320,10 @@ def create_app() -> FastAPI:
             ),
             "report": data,
         }
+
+    @app.get("/api/market/mustard")
+    def get_market_mustard() -> dict:
+        return asdict(get_mustard_market_info())
 
     @app.get("/api/alerts")
     def get_alerts(mode: AlertFilterMode = Query(default="ALL")) -> dict:

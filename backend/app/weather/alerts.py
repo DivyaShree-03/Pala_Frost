@@ -120,29 +120,11 @@ def _insert_or_get_by_logical_key(
     init_alerts_db(db_path)
     created_iso = created_at_utc or datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
     new_id = str(uuid.uuid4())
-    with closing(sqlite3.connect(db_path, timeout=5.0)) as conn:
-        existing = conn.execute(
+    with closing(sqlite3.connect(db_path, timeout=15.0)) as conn:
+        conn.execute("PRAGMA busy_timeout = 10000")
+        cur = conn.execute(
             """
-            SELECT alert_id, logical_key, location_id, location_name, assessment_state,
-                   night_window_ist, night_window_start_utc, night_window_end_utc,
-                   created_at_utc, is_read, data_mode, actionable, headline, summary,
-                   next_step, source_reference
-            FROM in_app_alerts
-            WHERE logical_key = ?
-            """,
-            (logical_key,),
-        ).fetchone()
-        if existing is not None:
-            return AlertCreationOutcome(
-                created=False,
-                deduplicated=True,
-                alert=_row_to_alert(existing),
-                rejection_reason=None,
-            )
-
-        conn.execute(
-            """
-            INSERT INTO in_app_alerts (
+            INSERT OR IGNORE INTO in_app_alerts (
                 alert_id, logical_key, location_id, location_name, assessment_state,
                 night_window_ist, night_window_start_utc, night_window_end_utc,
                 created_at_utc, is_read, data_mode, actionable, headline, summary,
@@ -167,23 +149,24 @@ def _insert_or_get_by_logical_key(
                 source_reference,
             ),
         )
+        was_created = cur.rowcount == 1
         conn.commit()
-        inserted = conn.execute(
+        row = conn.execute(
             """
             SELECT alert_id, logical_key, location_id, location_name, assessment_state,
                    night_window_ist, night_window_start_utc, night_window_end_utc,
                    created_at_utc, is_read, data_mode, actionable, headline, summary,
                    next_step, source_reference
             FROM in_app_alerts
-            WHERE alert_id = ?
+            WHERE logical_key = ?
             """,
-            (new_id,),
+            (logical_key,),
         ).fetchone()
-    assert inserted is not None
+    assert row is not None
     return AlertCreationOutcome(
-        created=True,
-        deduplicated=False,
-        alert=_row_to_alert(inserted),
+        created=was_created,
+        deduplicated=not was_created,
+        alert=_row_to_alert(row),
         rejection_reason=None,
     )
 
