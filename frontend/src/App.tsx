@@ -171,6 +171,25 @@ async function fetchJsonWithTimeout<T>(
   }
 }
 
+function loadAlertReadMap(): Record<string, boolean> {
+  try {
+    const raw = window.localStorage.getItem('pala.v2.alert_read_map');
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, boolean>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveAlertReadMap(next: Record<string, boolean>): void {
+  try {
+    window.localStorage.setItem('pala.v2.alert_read_map', JSON.stringify(next));
+  } catch {
+    // Ignore storage quota / private mode failures safely.
+  }
+}
+
 function formatTimeShort(iso: string | null): string {
   if (!iso) return '--';
   try {
@@ -215,8 +234,10 @@ export default function App() {
   const [isSpeaking, setIsSpeaking] = useState<boolean>(false);
 
   const [alerts, setAlerts] = useState<InAppAlert[]>([]);
+  const [alertReadMap, setAlertReadMap] = useState<Record<string, boolean>>(() =>
+    loadAlertReadMap()
+  );
   const [alertsLastCheckedUtc, setAlertsLastCheckedUtc] = useState<string | null>(null);
-  const [alertsNotice, setAlertsNotice] = useState<string | null>(null);
 
   const [insights, setInsights] = useState<InsightsResponse | null>(null);
   const [market, setMarket] = useState<MarketResponse | null>(null);
@@ -532,21 +553,32 @@ export default function App() {
   };
 
   const handleToggleRead = async (alert: InAppAlert) => {
+    const nextRead = !(alertReadMap[alert.alert_id] ?? alert.is_read);
+    const updatedMap = { ...alertReadMap, [alert.alert_id]: nextRead };
+    setAlertReadMap(updatedMap);
+    saveAlertReadMap(updatedMap);
+    setAlerts((prev) =>
+      prev.map((a) => (a.alert_id === alert.alert_id ? { ...a, is_read: nextRead } : a))
+    );
     try {
       await fetchJsonWithTimeout(`${apiBaseUrl}/api/alerts/${alert.alert_id}/read`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ is_read: !alert.is_read }),
+        body: JSON.stringify({ is_read: nextRead }),
         timeoutMs: 6000,
       });
-      await loadAlerts();
     } catch {
-      setAlertsNotice(t.offlineNotice);
+      // Read/unread state stays stored privately on-device even when using read-only cloud API.
     }
   };
 
-  // Farmer-facing inbox hides developer TEST entries
-  const visibleAlerts = alerts.filter((a) => a.data_mode !== 'TEST');
+  // Farmer-facing inbox hides developer TEST entries and overlays private on-device read status
+  const visibleAlerts = alerts
+    .filter((a) => a.data_mode !== 'TEST')
+    .map((a) => ({
+      ...a,
+      is_read: alertReadMap[a.alert_id] ?? a.is_read,
+    }));
   const unreadCount = visibleAlerts.filter((a) => !a.is_read).length;
 
   const currentForecastCheckUtc = (() => {
@@ -704,7 +736,6 @@ export default function App() {
             {/* Compact past-night / historical alert list */}
             <div className="soft-card stack">
               <div className="card-kicker">{t.pastNightAlertsHeading}</div>
-              {alertsNotice && <p className="note-box small">{alertsNotice}</p>}
               {visibleAlerts.length === 0 ? (
                 <p className="muted small">{t.noReplayAlerts}</p>
               ) : (

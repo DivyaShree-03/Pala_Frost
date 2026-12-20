@@ -9,7 +9,14 @@ IST = timezone(timedelta(hours=5, minutes=30))
 EXPERIMENTAL_THRESHOLD_C = 5.0
 CHURU_MAX_EFFECTIVE_KM = 10.0
 CHURU_MAX_ACCURACY_M = 1000.0
-MAX_FORECAST_AGE_HOURS = 18.0
+MAX_LIVE_FORECAST_AGE_HOURS = 12.0
+
+PRIMARY_OBSERVED_UTC_OFFSETS: tuple[tuple[int, int], ...] = (
+    (-1, 15),  # 15:00 UTC (D-1) = 20:30 IST
+    (-1, 18),  # 18:00 UTC (D-1) = 23:30 IST
+    (-1, 21),  # 21:00 UTC (D-1) = 02:30 IST
+    (0, 0),    # 00:00 UTC (D)   = 05:30 IST
+)
 
 
 @dataclass(frozen=True)
@@ -111,6 +118,16 @@ FORECAST_MODELS: tuple[str, ...] = (
     "ukmo_global_deterministic_10km",
 )
 
+MODEL_DISPLAY_NAMES: dict[str, str] = {
+    "ecmwf_ifs025": "ECMWF IFS",
+    "gfs_global": "NOAA GFS",
+    "icon_global": "DWD ICON",
+    "jma_seamless": "JMA",
+    "gem_global": "GEM",
+    "meteofrance_arpege_world": "Météo-France ARPEGE",
+    "ukmo_global_deterministic_10km": "UKMO",
+}
+
 
 def current_ist_night_date(now_utc: datetime | None = None) -> date:
     now_ist = (now_utc or datetime.now(timezone.utc)).astimezone(IST)
@@ -119,11 +136,30 @@ def current_ist_night_date(now_utc: datetime | None = None) -> date:
     return now_ist.date()
 
 
-def night_utc_bounds(night_date: date) -> tuple[datetime, datetime]:
-    prev_day = night_date - timedelta(days=1)
+def night_utc_bounds(target_night_date: date) -> tuple[datetime, datetime]:
+    prev_day = target_night_date - timedelta(days=1)
     start_ist = datetime.combine(prev_day, time(18, 0), tzinfo=IST)
-    end_ist = datetime.combine(night_date, time(8, 0), tzinfo=IST)
+    end_ist = datetime.combine(target_night_date, time(8, 0), tzinfo=IST)
     return start_ist.astimezone(timezone.utc), end_ist.astimezone(timezone.utc)
+
+
+def is_in_primary_night_window(ts_utc: datetime, target_night_date: date) -> bool:
+    start_utc, end_utc = night_utc_bounds(target_night_date)
+    ts_norm = ts_utc.astimezone(timezone.utc)
+    if ts_norm < start_utc or ts_norm > end_utc:
+        return False
+    if ts_norm.hour == 3 and ts_norm.minute == 0:
+        return False
+    return True
+
+
+def expected_primary_observed_timestamps(target_night_date: date) -> tuple[str, ...]:
+    out: list[str] = []
+    for day_offset, hour_utc in PRIMARY_OBSERVED_UTC_OFFSETS:
+        d = target_night_date + timedelta(days=day_offset)
+        dt = datetime(d.year, d.month, d.day, hour_utc, 0, tzinfo=timezone.utc)
+        out.append(dt.isoformat().replace("+00:00", "Z"))
+    return tuple(out)
 
 
 def night_window_label(night_date: date) -> str:
@@ -190,7 +226,7 @@ def evaluate_gps_location(
     if eff_km <= CHURU_MAX_EFFECTIVE_KM:
         return {
             "status": "SUGGEST_CHURU",
-            "suggested_location_id": CHURU_STATION.station_id if hasattr(CHURU_STATION, "station_id") else CHURU_STATION.location_id,
+            "suggested_location_id": CHURU_STATION.location_id,
             "requires_confirmation": True,
             "auto_assigned": False,
             "distance_km": dist_km,

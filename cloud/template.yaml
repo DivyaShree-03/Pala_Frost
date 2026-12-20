@@ -143,7 +143,11 @@ Resources:
       CodeUri: src/
       Handler: pala_cloud.weather_handler.lambda_handler
       Role: !GetAtt WeatherAssessmentRole.Arn
-      Description: Fetches 7 Open-Meteo NWP models for Churu WMO 42170 and persists screening snapshots to DynamoDB.
+      Timeout: 60
+      Environment:
+        Variables:
+          DATA_GOV_IN_API_KEY: !Ref DataGovInApiKey
+      Description: Authorized backend worker fetching Open-Meteo and AGMARKNET data into DynamoDB.
 
   PalaHttpApi:
     Type: AWS::Serverless::HttpApi
@@ -168,10 +172,7 @@ Resources:
       CodeUri: src/
       Handler: pala_cloud.api_handler.lambda_handler
       Role: !GetAtt ReadOnlyApiRole.Arn
-      Description: Read-only DynamoDB API + ephemeral Open-Meteo & AGMARKNET proxy for Pala V2.
-      Environment:
-        Variables:
-          DATA_GOV_IN_API_KEY: !Ref DataGovInApiKey
+      Description: Read-only persisted DynamoDB API Gateway handler for Pala V2.
       Events:
         Health:
           Type: HttpApi
@@ -208,6 +209,12 @@ Resources:
           Properties:
             ApiId: !Ref PalaHttpApi
             Path: /api/assessment/churu/live
+            Method: GET
+        ChuruInsights:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PalaHttpApi
+            Path: /api/insights/churu
             Method: GET
         MarketPrices:
           Type: HttpApi

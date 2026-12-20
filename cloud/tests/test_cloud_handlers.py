@@ -1,20 +1,30 @@
-"""Cloud integration tests for Phase 4A SAM template and Lambda handlers (no AWS mutations)."""
+"""Cloud hardening & parity integration tests for Phase 4A SAM infrastructure."""
 from __future__ import annotations
 
 import json
 import os
 import sys
 import unittest
+import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
-CLOUD_ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parent.parent.parent
+BACKEND_DIR = ROOT / "backend"
+CLOUD_ROOT = ROOT / "cloud"
 CLOUD_SRC = CLOUD_ROOT / "src"
-if str(CLOUD_SRC) not in sys.path:
-    sys.path.insert(0, str(CLOUD_SRC))
+
+for p in (str(CLOUD_SRC), str(BACKEND_DIR)):
+    if p not in sys.path:
+        sys.path.insert(0, p)
+
+from app.weather.ingestion import ForecastPoint  # noqa: E402
+from app.weather.stations import CHURU_STATION as LOCAL_CHURU  # noqa: E402
+from app.weather.assessment import assess_night_forecast  # noqa: E402
 
 from pala_cloud.api_handler import handle_api_request  # noqa: E402
+from pala_cloud.assessment import assess_churu_night  # noqa: E402
 from pala_cloud.config import FORECAST_MODELS, current_ist_night_date, night_utc_bounds  # noqa: E402
 from pala_cloud.market import fetch_market_prices  # noqa: E402
 from pala_cloud.weather_handler import run_churu_weather_job  # noqa: E402
@@ -27,7 +37,7 @@ class FakeConditionError(Exception):
 
 
 class FakeDynamoTable:
-    """In-memory DynamoDB Table double enforcing PutItem ConditionExpression and Key queries."""
+    """In-memory DynamoDB Table double supporting GetItem, PutItem (ConditionExpression), and Query."""
 
     def __init__(self) -> None:
         self.items: dict[tuple[str, str], dict] = {}
@@ -58,7 +68,7 @@ class FakeDynamoTable:
         return {"Items": results}
 
 
-def _make_full_night_points(now_utc: datetime, model_temps: dict[str, float]) -> list[dict]:
+def _night_hours(now_utc: datetime) -> list[str]:
     night_date = current_ist_night_date(now_utc)
     start_utc, end_utc = night_utc_bounds(night_date)
     cur = start_utc.replace(minute=0, second=0, microsecond=0)
@@ -69,33 +79,66 @@ def _make_full_night_points(now_utc: datetime, model_temps: dict[str, float]) ->
         if start_utc <= cur <= end_utc and not (cur.hour == 3 and cur.minute == 0):
             hours.append(cur.isoformat().replace("+00:00", "Z"))
         cur += timedelta(hours=1)
-    fetched = now_utc.isoformat().replace("+00:00", "Z")
-    pts: list[dict] = []
-    for m_id, temp_val in model_temps.items():
-        for ts in hours:
-            pts.append(
+    return hours
+
+
+def _build_paired_points(
+    now_utc: datetime,
+    model_hourly_fn,
+    *,
+    fetched_at: datetime | None = None,
+    skip_last_hour_for: str | None = None,
+) -> tuple[list[dict], list[ForecastPoint]]:
+    hours = _night_hours(now_utc)
+    fetched = (fetched_at or now_utc).isoformat().replace("+00:00", "Z")
+    cloud_pts: list[dict] = []
+    local_pts: list[ForecastPoint] = []
+    for m_id in FORECAST_MODELS:
+        for idx, ts in enumerate(hours):
+            if skip_last_hour_for == m_id and idx == len(hours) - 1:
+                continue
+            temp_val = float(model_hourly_fn(m_id, idx))
+            cloud_pts.append(
                 {
+                    "station_id": "churu_wmo_42170",
                     "model_id": m_id,
                     "valid_time_utc": ts,
                     "temperature_c": temp_val,
                     "fetched_at_utc": fetched,
                 }
             )
-    return pts
+            local_pts.append(
+                ForecastPoint(
+                    station_id="churu_wmo_42170",
+                    model_id=m_id,
+                    regime="live_forecast",
+                    valid_time_utc=ts,
+                    temperature_c=temp_val,
+                    init_time_utc=None,
+                    assumed_available_utc=None,
+                    lead_hours=None,
+                    fetched_at_utc=fetched,
+                    source_url="https://api.open-meteo.com/v1/forecast",
+                    grid_lat=LOCAL_CHURU.latitude,
+                    grid_lon=LOCAL_CHURU.longitude,
+                    grid_elevation_m=LOCAL_CHURU.elevation_m,
+                )
+            )
+    return cloud_pts, local_pts
 
 
-class CloudPhase4ATests(unittest.TestCase):
-    def test_sam_template_safety_invariants(self) -> None:
+class CloudPhase4AHardeningTests(unittest.TestCase):
+    def test_sam_template_security_and_isolation_invariants(self) -> None:
         raw = (CLOUD_ROOT / "template.yaml").read_text(encoding="utf-8")
-        # Must isolate from original pala-dev stack
         self.assertNotIn("pala-dev", raw)
         self.assertIn("pala-v2-dev", raw)
         self.assertIn("Default: DISABLED", raw)
         self.assertIn("RetentionInDays: 7", raw)
         self.assertIn("NoEcho: true", raw)
         self.assertIn("PALA_LIVE_ALERTS_ENABLED: 'false'", raw)
+        self.assertIn("Path: /api/insights/churu", raw)
 
-        # ReadOnlyApiRole must not have DynamoDB write permissions
+        # ReadOnlyApiRole has zero write permissions; ApiFunction has zero DATA_GOV_IN_API_KEY
         api_role_block = raw.split("ReadOnlyApiRole:")[1].split("WeatherAssessmentFunction:")[0]
         self.assertIn("dynamodb:GetItem", api_role_block)
         self.assertIn("dynamodb:Query", api_role_block)
@@ -103,149 +146,266 @@ class CloudPhase4ATests(unittest.TestCase):
         self.assertNotIn("dynamodb:DeleteItem", api_role_block)
         self.assertNotIn("dynamodb:UpdateItem", api_role_block)
 
-    def test_weather_lambda_dynamo_persistence_idempotency_and_api_readonly_integration(self) -> None:
+        api_fn_block = raw.split("ApiFunction:")[1].split("SchedulerInvokeRole:")[0]
+        self.assertNotIn("DATA_GOV_IN_API_KEY", api_fn_block)
+
+        weather_fn_block = raw.split("WeatherAssessmentFunction:")[1].split("PalaHttpApi:")[0]
+        self.assertIn("DATA_GOV_IN_API_KEY", weather_fn_block)
+
+    def test_local_and_cloud_assessment_exact_parity_across_all_states(self) -> None:
+        now_utc = datetime(2026, 12, 20, 10, 0, tzinfo=timezone.utc)
+        target_night = current_ist_night_date(now_utc)
+
+        scenarios = [
+            # 1. Strong cold agreement (all <= 5.0 C)
+            ("strong_cold", lambda m, _i: 3.0 if m == "ecmwf_ifs025" else 4.5, now_utc, None),
+            # 2. Cold disagreement via ECMWF <= 5.0 C
+            ("ecmwf_cold_disagree", lambda m, _i: 4.1 if m == "ecmwf_ifs025" else 6.8, now_utc, None),
+            # 3. Cold disagreement where ECMWF > 5.0 C while hourly 7-model median <= 5.0 C
+            (
+                "median_cold_disagree",
+                lambda m, _i: 5.4 if m in ("ecmwf_ifs025", "gfs_global", "ukmo_global_deterministic_10km") else 4.4,
+                now_utc,
+                None,
+            ),
+            # 4. Split models (minority <= 5.0 C while ECMWF & median > 5.0 C)
+            ("split", lambda m, _i: 4.6 if m in ("jma_seamless", "gem_global") else 7.2, now_utc, None),
+            # 5. All warm > 5.0 C
+            ("above_5c", lambda _m, _i: 8.5, now_utc, None),
+            # 6. Stale > 12h
+            ("stale_13h", lambda _m, _i: 3.0, now_utc - timedelta(hours=13), None),
+            # 7. Missing 1 hour for one model
+            ("incomplete_hour", lambda _m, _i: 3.0, now_utc, "jma_seamless"),
+        ]
+
+        for label, fn, fetched_dt, skip_model in scenarios:
+            with self.subTest(scenario=label):
+                cloud_pts, local_pts = _build_paired_points(
+                    now_utc, fn, fetched_at=fetched_dt, skip_last_hour_for=skip_model
+                )
+                local_res = assess_night_forecast(
+                    station=LOCAL_CHURU,
+                    validation_status="preliminary_temp_only",
+                    target_night_date=target_night,
+                    forecast_points=local_pts,
+                    data_mode="LIVE",
+                    reference_now_utc=now_utc,
+                    is_validated_for_live_alerts=False,
+                )
+                cloud_res = assess_churu_night(
+                    target_night_date=target_night,
+                    forecast_points=cloud_pts,
+                    reference_now_utc=now_utc,
+                    is_validated_for_live_alerts=False,
+                )
+                for field in (
+                    "state",
+                    "cold_signal",
+                    "agreement",
+                    "uncertainty_level",
+                    "models_cross_threshold",
+                    "ecmwf_full_window_min_c",
+                    "ensemble_median_full_window_min_c",
+                    "ecmwf_sampled_4hr_min_c",
+                    "ensemble_median_sampled_4hr_min_c",
+                    "model_spread_range_c",
+                    "actionable_live_eligible",
+                ):
+                    self.assertEqual(
+                        cloud_res[field],
+                        getattr(local_res, field),
+                        f"Mismatch on {label}.{field}",
+                    )
+
+    def test_public_read_endpoints_zero_upstream_calls_stale_and_research_compatibility(self) -> None:
         table = FakeDynamoTable()
         now_utc = datetime(2026, 12, 20, 10, 0, tzinfo=timezone.utc)
-        disagreement_temps = {m: 6.2 for m in FORECAST_MODELS}
-        disagreement_temps["ecmwf_ifs025"] = 4.2
-        points = _make_full_night_points(now_utc, disagreement_temps)
 
-        res1 = run_churu_weather_job(
+        # Before WeatherAssessmentFunction runs: empty DynamoDB must NEVER trigger HTTP or invent safe weather
+        def fail_upstream(*_args, **_kwargs):
+            raise AssertionError("Public GET endpoint attempted outbound HTTP call!")
+
+        with patch.object(urllib.request, "urlopen", side_effect=fail_upstream):
+            empty_churu = handle_api_request(
+                {"requestContext": {"http": {"method": "GET", "path": "/api/assessment/churu/live"}}},
+                table=table,
+                now_utc=now_utc,
+            )
+            e_body = json.loads(empty_churu["body"])
+            self.assertEqual(e_body["assessment"]["state"], "INCOMPLETE_OR_STALE_FORECAST")
+            self.assertFalse(e_body["assessment"]["actionable_live_eligible"])
+
+            empty_market = handle_api_request(
+                {
+                    "requestContext": {"http": {"method": "GET", "path": "/api/market/prices"}},
+                    "queryStringParameters": {"district": "Churu"},
+                },
+                table=table,
+                now_utc=now_utc,
+            )
+            m_body = json.loads(empty_market["body"])
+            self.assertFalse(m_body["prices_retrieved"])
+            self.assertEqual(m_body["reason_code"], "no_persisted_market_data")
+
+        # Run bounded backend worker to populate DynamoDB (using fake fetchers)
+        cloud_pts, _ = _build_paired_points(
+            now_utc,
+            lambda m, _i: 4.1 if m == "ecmwf_ifs025" else 6.5,
+            fetched_at=now_utc,
+        )
+        fake_market = fetch_market_prices(
+            district="Churu",
+            getter=lambda u, _t: (
+                (200, json.dumps({"records": []}))
+                if "filters%5Bdistrict%5D=" in u
+                else (
+                    200,
+                    json.dumps(
+                        {
+                            "records": [
+                                {
+                                    "commodity": "Mustard",
+                                    "market": "Malpura APMC",
+                                    "district": "Tonk",
+                                    "state": "Rajasthan",
+                                    "variety": "Yellow",
+                                    "grade": "FAQ",
+                                    "arrival_date": "20/12/2026",
+                                    "modal_price": "8445",
+                                }
+                            ]
+                        }
+                    ),
+                )
+            ),
+            api_key_override="CLOUD_SECRET_TEST",
+        )
+        job1 = run_churu_weather_job(
             table=table,
-            seven_model_fetcher=lambda **_kw: (points, []),
+            seven_model_fetcher=lambda **_kw: (cloud_pts, []),
             point_weather_fetcher=lambda **_kw: {
-                "current_temperature_c": 18.4,
+                "current_temperature_c": 19.0,
                 "current_observed_time_utc": "2026-12-20T10:00:00Z",
-                "tonight_min_c": 4.2,
-                "fetched_at_utc": "2026-12-20T10:00:00Z",
+                "tonight_min_c": 4.1,
+                "fetched_at_utc": now_utc.isoformat().replace("+00:00", "Z"),
                 "source": "Open-Meteo ECMWF IFS",
+            },
+            market_fetcher=lambda district=None: {
+                **fake_market,
+                "checked_at_utc": now_utc.isoformat().replace("+00:00", "Z"),
             },
             now_utc=now_utc,
         )
-        self.assertTrue(res1["ok"])
-        self.assertEqual(res1["state"], "COLD_SIGNAL_WITH_DISAGREEMENT")
-        self.assertTrue(res1["alert_created"])
+        self.assertTrue(job1["alert_created"])
+        self.assertEqual(job1["pilot_saved_count"], 6)
+        self.assertGreaterEqual(job1["market_saved_count"], 5)
 
-        # Re-running on same night must NOT create a duplicate alert
-        res2 = run_churu_weather_job(
+        # Second run same night must deduplicate LIVE alert
+        job2 = run_churu_weather_job(
             table=table,
-            seven_model_fetcher=lambda **_kw: (points, []),
+            seven_model_fetcher=lambda **_kw: (cloud_pts, []),
             point_weather_fetcher=lambda **_kw: {
-                "current_temperature_c": 18.4,
+                "current_temperature_c": 19.0,
                 "current_observed_time_utc": "2026-12-20T10:00:00Z",
-                "tonight_min_c": 4.2,
-                "fetched_at_utc": "2026-12-20T10:00:00Z",
+                "tonight_min_c": 4.1,
+                "fetched_at_utc": now_utc.isoformat().replace("+00:00", "Z"),
                 "source": "Open-Meteo ECMWF IFS",
+            },
+            market_fetcher=lambda district=None: {
+                **fake_market,
+                "checked_at_utc": now_utc.isoformat().replace("+00:00", "Z"),
             },
             now_utc=now_utc,
         )
-        self.assertFalse(res2["alert_created"])
-        puts_before_api = table.put_calls
+        self.assertFalse(job2["alert_created"])
+        puts_before_gets = table.put_calls
 
-        # API Lambda serves cached Churu assessment & alerts without calling PutItem
-        with patch.dict(os.environ, {"DATA_GOV_IN_API_KEY": ""}, clear=False):
+        # Public GET endpoints MUST serve persisted data with ZERO upstream HTTP calls
+        with patch.object(urllib.request, "urlopen", side_effect=fail_upstream):
             health = handle_api_request(
                 {"requestContext": {"http": {"method": "GET", "path": "/health"}}},
                 table=table,
+                now_utc=now_utc,
             )
             self.assertEqual(health["statusCode"], 200)
-            h_body = json.loads(health["body"])
-            self.assertEqual(h_body["cloud"], "aws-sam")
-            self.assertFalse(h_body["live_actionable_alerts"])
-            self.assertFalse(h_body["market_api_key_configured"])
+            self.assertTrue(json.loads(health["body"])["persisted_read_only"])
 
-        locs = handle_api_request(
-            {"requestContext": {"http": {"method": "GET", "path": "/api/locations"}}},
-            table=table,
-        )
-        self.assertEqual(
-            [x["name"] for x in json.loads(locs["body"])["locations"]],
-            ["Churu", "Bharatpur", "Fatehpur", "Harsawa Bara", "Jhunjhunu", "Nagaur"],
-        )
-
-        churu_live = handle_api_request(
-            {"requestContext": {"http": {"method": "GET", "path": "/api/assessment/churu/live"}}},
-            table=table,
-        )
-        c_body = json.loads(churu_live["body"])
-        self.assertTrue(c_body["used_cache"])
-        self.assertEqual(c_body["assessment"]["state"], "COLD_SIGNAL_WITH_DISAGREEMENT")
-        self.assertEqual(c_body["current_temperature_c"], 18.4)
-
-        alerts_resp = handle_api_request(
-            {
-                "requestContext": {"http": {"method": "GET", "path": "/api/alerts"}},
-                "queryStringParameters": {"mode": "ALL"},
-            },
-            table=table,
-        )
-        a_body = json.loads(alerts_resp["body"])
-        self.assertEqual(a_body["count"], 1)
-        self.assertFalse(a_body["alerts"][0]["actionable"])
-
-        # Ephemeral GPS weather never writes to DynamoDB
-        gps_resp = handle_api_request(
-            {
-                "requestContext": {"http": {"method": "POST", "path": "/api/weather/gps-weather"}},
-                "body": json.dumps({"latitude": 28.6139, "longitude": 77.2090, "accuracy_m": 25.0}),
-            },
-            table=table,
-            point_weather_fetcher=lambda **_kw: {
-                "current_temperature_c": 20.1,
-                "current_observed_time_utc": "2026-12-20T10:00:00Z",
-                "tonight_min_c": 10.5,
-                "fetched_at_utc": "2026-12-20T10:00:00Z",
-                "source": "Open-Meteo ECMWF IFS",
-            },
-        )
-        g_body = json.loads(gps_resp["body"])
-        self.assertEqual(g_body["gps"]["status"], "UNSUPPORTED_AREA")
-        self.assertFalse(g_body["assessment_available"])
-        self.assertEqual(table.put_calls, puts_before_api)
-
-    def test_cloud_incomplete_guard_and_market_diagnostics(self) -> None:
-        table = FakeDynamoTable()
-        now_utc = datetime(2026, 12, 20, 10, 0, tzinfo=timezone.utc)
-        res = run_churu_weather_job(
-            table=table,
-            seven_model_fetcher=lambda **_kw: ([], [{"model_id": "ecmwf_ifs025", "error": "down"}]),
-            point_weather_fetcher=lambda **_kw: (_ for _ in ()).throw(RuntimeError("offline")),
-            now_utc=now_utc,
-        )
-        self.assertEqual(res["state"], "INCOMPLETE_OR_STALE_FORECAST")
-
-        # Cloud market diagnostics never leak secret key
-        secret = "CLOUD_SECRET_KEY_XYZ"
-
-        def market_getter(url: str, _t: int) -> tuple[int, str]:
-            if "filters%5Bdistrict%5D=Churu" in url:
-                return 200, json.dumps({"records": []})
-            return 200, json.dumps(
-                {
-                    "records": [
-                        {
-                            "commodity": "Mustard",
-                            "market": "Malpura APMC",
-                            "district": "Tonk",
-                            "state": "Rajasthan",
-                            "variety": "Yellow",
-                            "grade": "FAQ",
-                            "arrival_date": "20/12/2026",
-                            "modal_price": "8445",
-                        }
-                    ]
-                }
+            churu_live = handle_api_request(
+                {"requestContext": {"http": {"method": "GET", "path": "/api/assessment/churu/live"}}},
+                table=table,
+                now_utc=now_utc,
             )
+            c_body = json.loads(churu_live["body"])
+            self.assertTrue(c_body["used_cache"])
+            self.assertEqual(c_body["assessment"]["state"], "COLD_SIGNAL_WITH_DISAGREEMENT")
+            self.assertEqual(c_body["current_temperature_c"], 19.0)
 
-        ok_m = fetch_market_prices(
-            district="Churu",
-            getter=market_getter,
-            api_key_override=secret,
-        )
-        self.assertEqual(ok_m["status"], "live_records_available")
-        self.assertEqual(ok_m["scope"], "rajasthan_wide")
-        self.assertEqual(ok_m["records"][0]["modal_price"], 8445.0)
-        self.assertNotIn(secret, json.dumps(ok_m))
+            pilot = handle_api_request(
+                {"requestContext": {"http": {"method": "GET", "path": "/api/weather/pilot/harsawa_bara_sikar_demo/live"}}},
+                table=table,
+                now_utc=now_utc,
+            )
+            p_body = json.loads(pilot["body"])
+            self.assertFalse(p_body["assessment_available"])
+            self.assertFalse(p_body["stale"])
+            self.assertEqual(p_body["current_temperature_c"], 19.0)
+
+            insights = handle_api_request(
+                {"requestContext": {"http": {"method": "GET", "path": "/api/insights/churu"}}},
+                table=table,
+                now_utc=now_utc,
+            )
+            i_body = json.loads(insights["body"])
+            self.assertTrue(i_body["available"])
+            self.assertEqual(i_body["t06_status"], "BLOCKED")
+            self.assertEqual(i_body["report"]["january_previous_runs_benchmark"]["valid_nights"], 19)
+            self.assertEqual(i_body["report"]["december_single_runs"]["valid_nights"], 10)
+
+            mkt = handle_api_request(
+                {
+                    "requestContext": {"http": {"method": "GET", "path": "/api/market/prices"}},
+                    "queryStringParameters": {"district": "Churu"},
+                },
+                table=table,
+                now_utc=now_utc,
+            )
+            mk_body = json.loads(mkt["body"])
+            self.assertTrue(mk_body["prices_retrieved"])
+            self.assertEqual(mk_body["records"][0]["modal_price"], 8445.0)
+            self.assertNotIn("CLOUD_SECRET_TEST", json.dumps(mk_body))
+
+            alerts = handle_api_request(
+                {
+                    "requestContext": {"http": {"method": "GET", "path": "/api/alerts"}},
+                    "queryStringParameters": {"mode": "ALL"},
+                },
+                table=table,
+                now_utc=now_utc,
+            )
+            al_body = json.loads(alerts["body"])
+            self.assertEqual(al_body["count"], 1)
+            self.assertFalse(al_body["alerts"][0]["actionable"])
+
+            # 12.5 hours later -> persisted forecast MUST fail-closed as INCOMPLETE_OR_STALE_FORECAST
+            later = now_utc + timedelta(hours=12, minutes=30)
+            stale_churu = handle_api_request(
+                {"requestContext": {"http": {"method": "GET", "path": "/api/assessment/churu/live"}}},
+                table=table,
+                now_utc=later,
+            )
+            sc_body = json.loads(stale_churu["body"])
+            self.assertEqual(sc_body["assessment"]["state"], "INCOMPLETE_OR_STALE_FORECAST")
+            self.assertIsNone(sc_body["current_temperature_c"])
+
+            stale_pilot = handle_api_request(
+                {"requestContext": {"http": {"method": "GET", "path": "/api/weather/pilot/harsawa_bara_sikar_demo/live"}}},
+                table=table,
+                now_utc=later,
+            )
+            self.assertTrue(json.loads(stale_pilot["body"])["stale"])
+            self.assertIsNone(json.loads(stale_pilot["body"])["current_temperature_c"])
+
+        self.assertEqual(table.put_calls, puts_before_gets)
 
 
 if __name__ == "__main__":

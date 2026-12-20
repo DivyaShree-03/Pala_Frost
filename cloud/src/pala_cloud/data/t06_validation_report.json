@@ -1,0 +1,1325 @@
+{
+  "generated_at_utc": "2026-12-19T17:27:36.001289Z",
+  "station": {
+    "station_id": "churu_wmo_42170",
+    "wmo_id": "42170",
+    "ghcnh_id": "INM00042170",
+    "name": "Churu",
+    "state": "Rajasthan",
+    "latitude": 28.25,
+    "longitude": 74.9167,
+    "elevation_m": 291.0,
+    "timezone": "Asia/Kolkata"
+  },
+  "reproducible_verified": true,
+  "december_single_run_fetch_notices": [
+    {
+      "night_date": "2026-12-03",
+      "model_id": "jma_seamless",
+      "error": "HTTP 400 from https://single-runs-api.open-meteo.com/v1/forecast?latitude=28.2500&longitude=74.9167&hourly=temperature_2m&models=jma_seamless&run=2026-12-02T00%3A00&forecast_days=2&timezone=UTC"
+    },
+    {
+      "night_date": "2026-12-07",
+      "model_id": "gem_global",
+      "error": "Request failed for https://single-runs-api.open-meteo.com/v1/forecast?latitude=28.2500&longitude=74.9167&hourly=temperature_2m&models=gem_global&run=2026-12-06T00%3A00&forecast_days=2&timezone=UTC: <urlopen error [WinError 10054] An existing connection was forcibly closed by the remote host>"
+    },
+    {
+      "night_date": "2026-12-08",
+      "model_id": "jma_seamless",
+      "error": "HTTP 400 from https://single-runs-api.open-meteo.com/v1/forecast?latitude=28.2500&longitude=74.9167&hourly=temperature_2m&models=jma_seamless&run=2026-12-07T00%3A00&forecast_days=2&timezone=UTC"
+    },
+    {
+      "night_date": "2026-12-11",
+      "model_id": "ukmo_global_deterministic_10km",
+      "error": "Request failed for https://single-runs-api.open-meteo.com/v1/forecast?latitude=28.2500&longitude=74.9167&hourly=temperature_2m&models=ukmo_global_deterministic_10km&run=2026-12-10T00%3A00&forecast_days=2&timezone=UTC: <urlopen error [WinError 10054] An existing connection was forcibly closed by the remote host>"
+    },
+    {
+      "night_date": "2026-12-14",
+      "model_id": "icon_global",
+      "error": "Empty non-null hourly series"
+    }
+  ],
+  "december_single_runs": {
+    "regime": "single_run",
+    "regime_label": "December 2026 Pre-Night Forecast Evaluation (Single Runs 00:00 UTC)",
+    "station_id": "churu_wmo_42170",
+    "station_name": "Churu",
+    "wmo_id": "42170",
+    "night_window_ist": "18:00-08:00 IST (12:30 UTC D-1 to 02:30 UTC D)",
+    "sampled_utc_hours_note": "4 identical synoptic hours: 15:00Z, 18:00Z, 21:00Z (D-1) and 00:00Z (D). 03:00Z (08:30 IST) excluded.",
+    "experimental_threshold_c": 5.0,
+    "threshold_disclosure": "Experimental 5.0 C air-temperature evaluation proxy only; NOT a validated crop frost threshold.",
+    "attempted_nights": 15,
+    "valid_nights": 10,
+    "excluded_nights": [
+      {
+        "night_date": "2026-12-03",
+        "reasons": [
+          "missing_forecast:jma_seamless:2026-12-02T15:00:00Z",
+          "missing_forecast:jma_seamless:2026-12-02T18:00:00Z",
+          "missing_forecast:jma_seamless:2026-12-02T21:00:00Z",
+          "missing_forecast:jma_seamless:2026-12-03T00:00:00Z"
+        ]
+      },
+      {
+        "night_date": "2026-12-07",
+        "reasons": [
+          "missing_forecast:gem_global:2026-12-06T15:00:00Z",
+          "missing_forecast:gem_global:2026-12-06T18:00:00Z",
+          "missing_forecast:gem_global:2026-12-06T21:00:00Z",
+          "missing_forecast:gem_global:2026-12-07T00:00:00Z"
+        ]
+      },
+      {
+        "night_date": "2026-12-08",
+        "reasons": [
+          "missing_forecast:jma_seamless:2026-12-07T15:00:00Z",
+          "missing_forecast:jma_seamless:2026-12-07T18:00:00Z",
+          "missing_forecast:jma_seamless:2026-12-07T21:00:00Z",
+          "missing_forecast:jma_seamless:2026-12-08T00:00:00Z"
+        ]
+      },
+      {
+        "night_date": "2026-12-11",
+        "reasons": [
+          "missing_forecast:ukmo_global_deterministic_10km:2026-12-10T15:00:00Z",
+          "missing_forecast:ukmo_global_deterministic_10km:2026-12-10T18:00:00Z",
+          "missing_forecast:ukmo_global_deterministic_10km:2026-12-10T21:00:00Z",
+          "missing_forecast:ukmo_global_deterministic_10km:2026-12-11T00:00:00Z"
+        ]
+      },
+      {
+        "night_date": "2026-12-14",
+        "reasons": [
+          "missing_forecast:icon_global:2026-12-13T15:00:00Z",
+          "missing_forecast:icon_global:2026-12-13T18:00:00Z",
+          "missing_forecast:icon_global:2026-12-13T21:00:00Z",
+          "missing_forecast:icon_global:2026-12-14T00:00:00Z"
+        ]
+      }
+    ],
+    "rows": [
+      {
+        "night_date": "2026-12-02",
+        "station_id": "churu_wmo_42170",
+        "observed_sampled_min_c": 11.0,
+        "observed_hours_utc": [
+          "2026-12-01T15:00:00Z",
+          "2026-12-01T18:00:00Z",
+          "2026-12-01T21:00:00Z",
+          "2026-12-02T00:00:00Z"
+        ],
+        "persistence_pred_c": 10.8,
+        "model_preds_c": {
+          "ecmwf_ifs025": 12.6,
+          "gfs_global": 15.8,
+          "icon_global": 13.2,
+          "jma_seamless": 9.1,
+          "gem_global": 9.7,
+          "meteofrance_arpege_world": 13.7,
+          "ukmo_global_deterministic_10km": 8.6
+        },
+        "ensemble_median_c": 12.6,
+        "model_spread_range_c": 7.200000000000001,
+        "model_spread_stdev_c": 2.7125809182575993,
+        "lead_hours_label": "15.0-24.0h from 00:00 UTC init"
+      },
+      {
+        "night_date": "2026-12-04",
+        "station_id": "churu_wmo_42170",
+        "observed_sampled_min_c": 10.0,
+        "observed_hours_utc": [
+          "2026-12-03T15:00:00Z",
+          "2026-12-03T18:00:00Z",
+          "2026-12-03T21:00:00Z",
+          "2026-12-04T00:00:00Z"
+        ],
+        "persistence_pred_c": 11.0,
+        "model_preds_c": {
+          "ecmwf_ifs025": 12.1,
+          "gfs_global": 15.3,
+          "icon_global": 13.2,
+          "jma_seamless": 8.0,
+          "gem_global": 8.3,
+          "meteofrance_arpege_world": 12.5,
+          "ukmo_global_deterministic_10km": 8.6
+        },
+        "ensemble_median_c": 12.1,
+        "model_spread_range_c": 7.300000000000001,
+        "model_spread_stdev_c": 2.8488928509493783,
+        "lead_hours_label": "15.0-24.0h from 00:00 UTC init"
+      },
+      {
+        "night_date": "2026-12-05",
+        "station_id": "churu_wmo_42170",
+        "observed_sampled_min_c": 14.0,
+        "observed_hours_utc": [
+          "2026-12-04T15:00:00Z",
+          "2026-12-04T18:00:00Z",
+          "2026-12-04T21:00:00Z",
+          "2026-12-05T00:00:00Z"
+        ],
+        "persistence_pred_c": 10.0,
+        "model_preds_c": {
+          "ecmwf_ifs025": 14.6,
+          "gfs_global": 16.2,
+          "icon_global": 16.1,
+          "jma_seamless": 11.9,
+          "gem_global": 10.9,
+          "meteofrance_arpege_world": 15.3,
+          "ukmo_global_deterministic_10km": 13.2
+        },
+        "ensemble_median_c": 14.6,
+        "model_spread_range_c": 5.299999999999999,
+        "model_spread_stdev_c": 2.0798351583032453,
+        "lead_hours_label": "15.0-24.0h from 00:00 UTC init"
+      },
+      {
+        "night_date": "2026-12-06",
+        "station_id": "churu_wmo_42170",
+        "observed_sampled_min_c": 13.0,
+        "observed_hours_utc": [
+          "2026-12-05T15:00:00Z",
+          "2026-12-05T18:00:00Z",
+          "2026-12-05T21:00:00Z",
+          "2026-12-06T00:00:00Z"
+        ],
+        "persistence_pred_c": 14.0,
+        "model_preds_c": {
+          "ecmwf_ifs025": 14.8,
+          "gfs_global": 16.2,
+          "icon_global": 15.8,
+          "jma_seamless": 13.8,
+          "gem_global": 11.9,
+          "meteofrance_arpege_world": 15.0,
+          "ukmo_global_deterministic_10km": 10.5
+        },
+        "ensemble_median_c": 14.8,
+        "model_spread_range_c": 5.699999999999999,
+        "model_spread_stdev_c": 2.098412098071619,
+        "lead_hours_label": "15.0-24.0h from 00:00 UTC init"
+      },
+      {
+        "night_date": "2026-12-09",
+        "station_id": "churu_wmo_42170",
+        "observed_sampled_min_c": 12.6,
+        "observed_hours_utc": [
+          "2026-12-08T15:00:00Z",
+          "2026-12-08T18:00:00Z",
+          "2026-12-08T21:00:00Z",
+          "2026-12-09T00:00:00Z"
+        ],
+        "persistence_pred_c": 10.4,
+        "model_preds_c": {
+          "ecmwf_ifs025": 13.5,
+          "gfs_global": 15.4,
+          "icon_global": 13.7,
+          "jma_seamless": 11.8,
+          "gem_global": 10.7,
+          "meteofrance_arpege_world": 14.7,
+          "ukmo_global_deterministic_10km": 10.8
+        },
+        "ensemble_median_c": 13.5,
+        "model_spread_range_c": 4.700000000000001,
+        "model_spread_stdev_c": 1.868026715420261,
+        "lead_hours_label": "15.0-24.0h from 00:00 UTC init"
+      },
+      {
+        "night_date": "2026-12-10",
+        "station_id": "churu_wmo_42170",
+        "observed_sampled_min_c": 15.2,
+        "observed_hours_utc": [
+          "2026-12-09T15:00:00Z",
+          "2026-12-09T18:00:00Z",
+          "2026-12-09T21:00:00Z",
+          "2026-12-10T00:00:00Z"
+        ],
+        "persistence_pred_c": 12.6,
+        "model_preds_c": {
+          "ecmwf_ifs025": 15.2,
+          "gfs_global": 17.2,
+          "icon_global": 14.7,
+          "jma_seamless": 13.6,
+          "gem_global": 12.8,
+          "meteofrance_arpege_world": 15.8,
+          "ukmo_global_deterministic_10km": 13.2
+        },
+        "ensemble_median_c": 14.7,
+        "model_spread_range_c": 4.399999999999999,
+        "model_spread_stdev_c": 1.5682869028094983,
+        "lead_hours_label": "15.0-24.0h from 00:00 UTC init"
+      },
+      {
+        "night_date": "2026-12-12",
+        "station_id": "churu_wmo_42170",
+        "observed_sampled_min_c": 15.2,
+        "observed_hours_utc": [
+          "2026-12-11T15:00:00Z",
+          "2026-12-11T18:00:00Z",
+          "2026-12-11T21:00:00Z",
+          "2026-12-12T00:00:00Z"
+        ],
+        "persistence_pred_c": 17.6,
+        "model_preds_c": {
+          "ecmwf_ifs025": 14.0,
+          "gfs_global": 14.4,
+          "icon_global": 15.4,
+          "jma_seamless": 13.9,
+          "gem_global": 11.7,
+          "meteofrance_arpege_world": 16.5,
+          "ukmo_global_deterministic_10km": 11.4
+        },
+        "ensemble_median_c": 14.0,
+        "model_spread_range_c": 5.1,
+        "model_spread_stdev_c": 1.8421002506197468,
+        "lead_hours_label": "15.0-24.0h from 00:00 UTC init"
+      },
+      {
+        "night_date": "2026-12-13",
+        "station_id": "churu_wmo_42170",
+        "observed_sampled_min_c": 10.6,
+        "observed_hours_utc": [
+          "2026-12-12T15:00:00Z",
+          "2026-12-12T18:00:00Z",
+          "2026-12-12T21:00:00Z",
+          "2026-12-13T00:00:00Z"
+        ],
+        "persistence_pred_c": 15.2,
+        "model_preds_c": {
+          "ecmwf_ifs025": 11.4,
+          "gfs_global": 12.7,
+          "icon_global": 12.2,
+          "jma_seamless": 8.7,
+          "gem_global": 8.5,
+          "meteofrance_arpege_world": 12.2,
+          "ukmo_global_deterministic_10km": 5.3
+        },
+        "ensemble_median_c": 11.4,
+        "model_spread_range_c": 7.3999999999999995,
+        "model_spread_stdev_c": 2.733042957862867,
+        "lead_hours_label": "15.0-24.0h from 00:00 UTC init"
+      },
+      {
+        "night_date": "2026-12-15",
+        "station_id": "churu_wmo_42170",
+        "observed_sampled_min_c": 5.0,
+        "observed_hours_utc": [
+          "2026-12-14T15:00:00Z",
+          "2026-12-14T18:00:00Z",
+          "2026-12-14T21:00:00Z",
+          "2026-12-15T00:00:00Z"
+        ],
+        "persistence_pred_c": 5.0,
+        "model_preds_c": {
+          "ecmwf_ifs025": 6.2,
+          "gfs_global": 9.9,
+          "icon_global": 8.3,
+          "jma_seamless": 3.2,
+          "gem_global": 3.2,
+          "meteofrance_arpege_world": 8.2,
+          "ukmo_global_deterministic_10km": 2.9
+        },
+        "ensemble_median_c": 6.2,
+        "model_spread_range_c": 7.0,
+        "model_spread_stdev_c": 2.9059872513075318,
+        "lead_hours_label": "15.0-24.0h from 00:00 UTC init"
+      },
+      {
+        "night_date": "2026-12-16",
+        "station_id": "churu_wmo_42170",
+        "observed_sampled_min_c": 5.4,
+        "observed_hours_utc": [
+          "2026-12-15T15:00:00Z",
+          "2026-12-15T18:00:00Z",
+          "2026-12-15T21:00:00Z",
+          "2026-12-16T00:00:00Z"
+        ],
+        "persistence_pred_c": 5.0,
+        "model_preds_c": {
+          "ecmwf_ifs025": 7.5,
+          "gfs_global": 11.6,
+          "icon_global": 7.8,
+          "jma_seamless": 6.2,
+          "gem_global": 3.7,
+          "meteofrance_arpege_world": 8.5,
+          "ukmo_global_deterministic_10km": 4.8
+        },
+        "ensemble_median_c": 7.5,
+        "model_spread_range_c": 7.8999999999999995,
+        "model_spread_stdev_c": 2.5979845668371104,
+        "lead_hours_label": "15.0-24.0h from 00:00 UTC init"
+      }
+    ],
+    "metrics": [
+      {
+        "strategy_id": "ecmwf_ifs025",
+        "display_name": "ECMWF IFS",
+        "n_valid_nights": 10,
+        "mae_c": 1.23,
+        "rmse_c": 1.39,
+        "bias_c": 0.99,
+        "max_abs_error_c": 2.1,
+        "obs_le_5c": 1,
+        "pred_le_5c": 0,
+        "cold_hits_le_5c": 0,
+        "cold_misses_le_5c": 1,
+        "cold_false_positives_le_5c": 0
+      },
+      {
+        "strategy_id": "gfs_global",
+        "display_name": "NOAA GFS",
+        "n_valid_nights": 10,
+        "mae_c": 3.43,
+        "rmse_c": 3.815,
+        "bias_c": 3.27,
+        "max_abs_error_c": 6.2,
+        "obs_le_5c": 1,
+        "pred_le_5c": 0,
+        "cold_hits_le_5c": 0,
+        "cold_misses_le_5c": 1,
+        "cold_false_positives_le_5c": 0
+      },
+      {
+        "strategy_id": "icon_global",
+        "display_name": "DWD ICON",
+        "n_valid_nights": 10,
+        "mae_c": 1.94,
+        "rmse_c": 2.192,
+        "bias_c": 1.84,
+        "max_abs_error_c": 3.3,
+        "obs_le_5c": 1,
+        "pred_le_5c": 0,
+        "cold_hits_le_5c": 0,
+        "cold_misses_le_5c": 1,
+        "cold_false_positives_le_5c": 0
+      },
+      {
+        "strategy_id": "jma_seamless",
+        "display_name": "JMA",
+        "n_valid_nights": 10,
+        "mae_c": 1.5,
+        "rmse_c": 1.582,
+        "bias_c": -1.18,
+        "max_abs_error_c": 2.1,
+        "obs_le_5c": 1,
+        "pred_le_5c": 1,
+        "cold_hits_le_5c": 1,
+        "cold_misses_le_5c": 0,
+        "cold_false_positives_le_5c": 0
+      },
+      {
+        "strategy_id": "gem_global",
+        "display_name": "GEM",
+        "n_valid_nights": 10,
+        "mae_c": 2.06,
+        "rmse_c": 2.181,
+        "bias_c": -2.06,
+        "max_abs_error_c": 3.5,
+        "obs_le_5c": 1,
+        "pred_le_5c": 2,
+        "cold_hits_le_5c": 1,
+        "cold_misses_le_5c": 0,
+        "cold_false_positives_le_5c": 1
+      },
+      {
+        "strategy_id": "meteofrance_arpege_world",
+        "display_name": "M\u00e9t\u00e9o-France ARPEGE",
+        "n_valid_nights": 10,
+        "mae_c": 2.04,
+        "rmse_c": 2.193,
+        "bias_c": 2.04,
+        "max_abs_error_c": 3.2,
+        "obs_le_5c": 1,
+        "pred_le_5c": 0,
+        "cold_hits_le_5c": 0,
+        "cold_misses_le_5c": 1,
+        "cold_false_positives_le_5c": 0
+      },
+      {
+        "strategy_id": "ukmo_global_deterministic_10km",
+        "display_name": "UKMO",
+        "n_valid_nights": 10,
+        "mae_c": 2.27,
+        "rmse_c": 2.63,
+        "bias_c": -2.27,
+        "max_abs_error_c": 5.3,
+        "obs_le_5c": 1,
+        "pred_le_5c": 2,
+        "cold_hits_le_5c": 1,
+        "cold_misses_le_5c": 0,
+        "cold_false_positives_le_5c": 1
+      },
+      {
+        "strategy_id": "ensemble_median",
+        "display_name": "Ensemble Median (7 models)",
+        "n_valid_nights": 10,
+        "mae_c": 1.28,
+        "rmse_c": 1.399,
+        "bias_c": 0.94,
+        "max_abs_error_c": 2.1,
+        "obs_le_5c": 1,
+        "pred_le_5c": 0,
+        "cold_hits_le_5c": 0,
+        "cold_misses_le_5c": 1,
+        "cold_false_positives_le_5c": 0
+      },
+      {
+        "strategy_id": "persistence",
+        "display_name": "Persistence (prior night)",
+        "n_valid_nights": 10,
+        "mae_c": 1.84,
+        "rmse_c": 2.382,
+        "bias_c": -0.04,
+        "max_abs_error_c": 4.6,
+        "obs_le_5c": 1,
+        "pred_le_5c": 2,
+        "cold_hits_le_5c": 1,
+        "cold_misses_le_5c": 0,
+        "cold_false_positives_le_5c": 1
+      }
+    ],
+    "mean_model_spread_range_c": 6.2,
+    "max_model_spread_range_c": 7.9,
+    "mean_model_spread_stdev_c": 2.326,
+    "strongest_model_mae": "ECMWF IFS",
+    "weakest_model_mae": "NOAA GFS"
+  },
+  "january_previous_runs_benchmark": {
+    "regime": "previous_runs_day1",
+    "regime_label": "January 2026 Fixed-Lead Retrospective Benchmark (Previous Runs day1)",
+    "station_id": "churu_wmo_42170",
+    "station_name": "Churu",
+    "wmo_id": "42170",
+    "night_window_ist": "18:00-08:00 IST (12:30 UTC D-1 to 02:30 UTC D)",
+    "sampled_utc_hours_note": "4 identical synoptic hours: 15:00Z, 18:00Z, 21:00Z (D-1) and 00:00Z (D). 03:00Z (08:30 IST) excluded.",
+    "experimental_threshold_c": 5.0,
+    "threshold_disclosure": "Experimental 5.0 C air-temperature evaluation proxy only; NOT a validated crop frost threshold.",
+    "attempted_nights": 30,
+    "valid_nights": 19,
+    "excluded_nights": [
+      {
+        "night_date": "2026-01-02",
+        "reasons": [
+          "missing_prior_night_for_persistence"
+        ]
+      },
+      {
+        "night_date": "2026-01-04",
+        "reasons": [
+          "missing_obs:2026-01-03T21:00:00Z"
+        ]
+      },
+      {
+        "night_date": "2026-01-05",
+        "reasons": [
+          "missing_prior_night_for_persistence"
+        ]
+      },
+      {
+        "night_date": "2026-01-09",
+        "reasons": [
+          "missing_obs:2026-01-08T21:00:00Z"
+        ]
+      },
+      {
+        "night_date": "2026-01-10",
+        "reasons": [
+          "missing_prior_night_for_persistence"
+        ]
+      },
+      {
+        "night_date": "2026-01-19",
+        "reasons": [
+          "missing_obs:2026-01-18T21:00:00Z"
+        ]
+      },
+      {
+        "night_date": "2026-01-20",
+        "reasons": [
+          "missing_prior_night_for_persistence"
+        ]
+      },
+      {
+        "night_date": "2026-01-21",
+        "reasons": [
+          "missing_obs:2026-01-20T21:00:00Z"
+        ]
+      },
+      {
+        "night_date": "2026-01-22",
+        "reasons": [
+          "missing_prior_night_for_persistence"
+        ]
+      },
+      {
+        "night_date": "2026-01-30",
+        "reasons": [
+          "missing_obs:2026-01-29T21:00:00Z"
+        ]
+      },
+      {
+        "night_date": "2026-01-31",
+        "reasons": [
+          "missing_prior_night_for_persistence"
+        ]
+      }
+    ],
+    "rows": [
+      {
+        "night_date": "2026-01-03",
+        "station_id": "churu_wmo_42170",
+        "observed_sampled_min_c": 8.4,
+        "observed_hours_utc": [
+          "2026-01-02T15:00:00Z",
+          "2026-01-02T18:00:00Z",
+          "2026-01-02T21:00:00Z",
+          "2026-01-03T00:00:00Z"
+        ],
+        "persistence_pred_c": 12.0,
+        "model_preds_c": {
+          "ecmwf_ifs025": 6.9,
+          "gfs_global": 11.0,
+          "icon_global": 9.9,
+          "jma_seamless": 6.6,
+          "gem_global": 4.4,
+          "meteofrance_arpege_world": 8.4,
+          "ukmo_global_deterministic_10km": 6.7
+        },
+        "ensemble_median_c": 6.9,
+        "model_spread_range_c": 6.6,
+        "model_spread_stdev_c": 2.2345767682792492,
+        "lead_hours_label": "fixed-lead previous_day1 (24h prior benchmark)"
+      },
+      {
+        "night_date": "2026-01-06",
+        "station_id": "churu_wmo_42170",
+        "observed_sampled_min_c": 9.2,
+        "observed_hours_utc": [
+          "2026-01-05T15:00:00Z",
+          "2026-01-05T18:00:00Z",
+          "2026-01-05T21:00:00Z",
+          "2026-01-06T00:00:00Z"
+        ],
+        "persistence_pred_c": 8.8,
+        "model_preds_c": {
+          "ecmwf_ifs025": 8.2,
+          "gfs_global": 11.1,
+          "icon_global": 10.2,
+          "jma_seamless": 8.1,
+          "gem_global": 6.3,
+          "meteofrance_arpege_world": 9.9,
+          "ukmo_global_deterministic_10km": 9.6
+        },
+        "ensemble_median_c": 9.6,
+        "model_spread_range_c": 4.8,
+        "model_spread_stdev_c": 1.6195237395163873,
+        "lead_hours_label": "fixed-lead previous_day1 (24h prior benchmark)"
+      },
+      {
+        "night_date": "2026-01-07",
+        "station_id": "churu_wmo_42170",
+        "observed_sampled_min_c": 7.2,
+        "observed_hours_utc": [
+          "2026-01-06T15:00:00Z",
+          "2026-01-06T18:00:00Z",
+          "2026-01-06T21:00:00Z",
+          "2026-01-07T00:00:00Z"
+        ],
+        "persistence_pred_c": 9.2,
+        "model_preds_c": {
+          "ecmwf_ifs025": 6.5,
+          "gfs_global": 9.6,
+          "icon_global": 9.0,
+          "jma_seamless": 6.0,
+          "gem_global": 3.2,
+          "meteofrance_arpege_world": 6.4,
+          "ukmo_global_deterministic_10km": 5.2
+        },
+        "ensemble_median_c": 6.4,
+        "model_spread_range_c": 6.3999999999999995,
+        "model_spread_stdev_c": 2.186212205968078,
+        "lead_hours_label": "fixed-lead previous_day1 (24h prior benchmark)"
+      },
+      {
+        "night_date": "2026-01-08",
+        "station_id": "churu_wmo_42170",
+        "observed_sampled_min_c": 6.2,
+        "observed_hours_utc": [
+          "2026-01-07T15:00:00Z",
+          "2026-01-07T18:00:00Z",
+          "2026-01-07T21:00:00Z",
+          "2026-01-08T00:00:00Z"
+        ],
+        "persistence_pred_c": 7.2,
+        "model_preds_c": {
+          "ecmwf_ifs025": 5.6,
+          "gfs_global": 8.5,
+          "icon_global": 8.5,
+          "jma_seamless": 3.3,
+          "gem_global": 0.9,
+          "meteofrance_arpege_world": 5.9,
+          "ukmo_global_deterministic_10km": 4.0
+        },
+        "ensemble_median_c": 5.6,
+        "model_spread_range_c": 7.6,
+        "model_spread_stdev_c": 2.767584471976205,
+        "lead_hours_label": "fixed-lead previous_day1 (24h prior benchmark)"
+      },
+      {
+        "night_date": "2026-01-11",
+        "station_id": "churu_wmo_42170",
+        "observed_sampled_min_c": 2.7,
+        "observed_hours_utc": [
+          "2026-01-10T15:00:00Z",
+          "2026-01-10T18:00:00Z",
+          "2026-01-10T21:00:00Z",
+          "2026-01-11T00:00:00Z"
+        ],
+        "persistence_pred_c": 6.6,
+        "model_preds_c": {
+          "ecmwf_ifs025": 3.8,
+          "gfs_global": 8.1,
+          "icon_global": 7.8,
+          "jma_seamless": 1.4,
+          "gem_global": -0.2,
+          "meteofrance_arpege_world": 5.8,
+          "ukmo_global_deterministic_10km": 3.0
+        },
+        "ensemble_median_c": 3.8,
+        "model_spread_range_c": 8.299999999999999,
+        "model_spread_stdev_c": 3.1495275533838103,
+        "lead_hours_label": "fixed-lead previous_day1 (24h prior benchmark)"
+      },
+      {
+        "night_date": "2026-01-12",
+        "station_id": "churu_wmo_42170",
+        "observed_sampled_min_c": 2.0,
+        "observed_hours_utc": [
+          "2026-01-11T15:00:00Z",
+          "2026-01-11T18:00:00Z",
+          "2026-01-11T21:00:00Z",
+          "2026-01-12T00:00:00Z"
+        ],
+        "persistence_pred_c": 2.7,
+        "model_preds_c": {
+          "ecmwf_ifs025": 2.2,
+          "gfs_global": 7.0,
+          "icon_global": 6.9,
+          "jma_seamless": -2.3,
+          "gem_global": -1.6,
+          "meteofrance_arpege_world": 5.3,
+          "ukmo_global_deterministic_10km": 3.4
+        },
+        "ensemble_median_c": 3.4,
+        "model_spread_range_c": 9.3,
+        "model_spread_stdev_c": 3.7979944582321212,
+        "lead_hours_label": "fixed-lead previous_day1 (24h prior benchmark)"
+      },
+      {
+        "night_date": "2026-01-13",
+        "station_id": "churu_wmo_42170",
+        "observed_sampled_min_c": 7.4,
+        "observed_hours_utc": [
+          "2026-01-12T15:00:00Z",
+          "2026-01-12T18:00:00Z",
+          "2026-01-12T21:00:00Z",
+          "2026-01-13T00:00:00Z"
+        ],
+        "persistence_pred_c": 2.0,
+        "model_preds_c": {
+          "ecmwf_ifs025": 6.5,
+          "gfs_global": 10.7,
+          "icon_global": 8.6,
+          "jma_seamless": 1.6,
+          "gem_global": 3.2,
+          "meteofrance_arpege_world": 7.0,
+          "ukmo_global_deterministic_10km": 6.5
+        },
+        "ensemble_median_c": 6.5,
+        "model_spread_range_c": 9.1,
+        "model_spread_stdev_c": 3.0800432897390686,
+        "lead_hours_label": "fixed-lead previous_day1 (24h prior benchmark)"
+      },
+      {
+        "night_date": "2026-01-14",
+        "station_id": "churu_wmo_42170",
+        "observed_sampled_min_c": 6.4,
+        "observed_hours_utc": [
+          "2026-01-13T15:00:00Z",
+          "2026-01-13T18:00:00Z",
+          "2026-01-13T21:00:00Z",
+          "2026-01-14T00:00:00Z"
+        ],
+        "persistence_pred_c": 7.4,
+        "model_preds_c": {
+          "ecmwf_ifs025": 5.5,
+          "gfs_global": 10.1,
+          "icon_global": 8.3,
+          "jma_seamless": 1.8,
+          "gem_global": 3.2,
+          "meteofrance_arpege_world": 7.0,
+          "ukmo_global_deterministic_10km": 4.7
+        },
+        "ensemble_median_c": 5.5,
+        "model_spread_range_c": 8.299999999999999,
+        "model_spread_stdev_c": 2.893671255228094,
+        "lead_hours_label": "fixed-lead previous_day1 (24h prior benchmark)"
+      },
+      {
+        "night_date": "2026-01-15",
+        "station_id": "churu_wmo_42170",
+        "observed_sampled_min_c": 5.0,
+        "observed_hours_utc": [
+          "2026-01-14T15:00:00Z",
+          "2026-01-14T18:00:00Z",
+          "2026-01-14T21:00:00Z",
+          "2026-01-15T00:00:00Z"
+        ],
+        "persistence_pred_c": 6.4,
+        "model_preds_c": {
+          "ecmwf_ifs025": 4.9,
+          "gfs_global": 10.1,
+          "icon_global": 8.1,
+          "jma_seamless": -0.6,
+          "gem_global": 2.5,
+          "meteofrance_arpege_world": 6.7,
+          "ukmo_global_deterministic_10km": 4.9
+        },
+        "ensemble_median_c": 4.9,
+        "model_spread_range_c": 10.7,
+        "model_spread_stdev_c": 3.5537371342078212,
+        "lead_hours_label": "fixed-lead previous_day1 (24h prior benchmark)"
+      },
+      {
+        "night_date": "2026-01-16",
+        "station_id": "churu_wmo_42170",
+        "observed_sampled_min_c": 6.6,
+        "observed_hours_utc": [
+          "2026-01-15T15:00:00Z",
+          "2026-01-15T18:00:00Z",
+          "2026-01-15T21:00:00Z",
+          "2026-01-16T00:00:00Z"
+        ],
+        "persistence_pred_c": 5.0,
+        "model_preds_c": {
+          "ecmwf_ifs025": 4.8,
+          "gfs_global": 11.4,
+          "icon_global": 8.6,
+          "jma_seamless": 1.4,
+          "gem_global": 3.3,
+          "meteofrance_arpege_world": 8.3,
+          "ukmo_global_deterministic_10km": 7.7
+        },
+        "ensemble_median_c": 7.7,
+        "model_spread_range_c": 10.0,
+        "model_spread_stdev_c": 3.4698703145794947,
+        "lead_hours_label": "fixed-lead previous_day1 (24h prior benchmark)"
+      },
+      {
+        "night_date": "2026-01-17",
+        "station_id": "churu_wmo_42170",
+        "observed_sampled_min_c": 9.6,
+        "observed_hours_utc": [
+          "2026-01-16T15:00:00Z",
+          "2026-01-16T18:00:00Z",
+          "2026-01-16T21:00:00Z",
+          "2026-01-17T00:00:00Z"
+        ],
+        "persistence_pred_c": 6.6,
+        "model_preds_c": {
+          "ecmwf_ifs025": 9.3,
+          "gfs_global": 13.8,
+          "icon_global": 10.5,
+          "jma_seamless": 5.5,
+          "gem_global": 8.0,
+          "meteofrance_arpege_world": 9.9,
+          "ukmo_global_deterministic_10km": 10.5
+        },
+        "ensemble_median_c": 9.9,
+        "model_spread_range_c": 8.3,
+        "model_spread_stdev_c": 2.542870518958934,
+        "lead_hours_label": "fixed-lead previous_day1 (24h prior benchmark)"
+      },
+      {
+        "night_date": "2026-01-18",
+        "station_id": "churu_wmo_42170",
+        "observed_sampled_min_c": 10.0,
+        "observed_hours_utc": [
+          "2026-01-17T15:00:00Z",
+          "2026-01-17T18:00:00Z",
+          "2026-01-17T21:00:00Z",
+          "2026-01-18T00:00:00Z"
+        ],
+        "persistence_pred_c": 9.6,
+        "model_preds_c": {
+          "ecmwf_ifs025": 8.6,
+          "gfs_global": 12.1,
+          "icon_global": 11.2,
+          "jma_seamless": 3.8,
+          "gem_global": 6.3,
+          "meteofrance_arpege_world": 11.8,
+          "ukmo_global_deterministic_10km": 8.6
+        },
+        "ensemble_median_c": 8.6,
+        "model_spread_range_c": 8.3,
+        "model_spread_stdev_c": 3.0791928441441554,
+        "lead_hours_label": "fixed-lead previous_day1 (24h prior benchmark)"
+      },
+      {
+        "night_date": "2026-01-23",
+        "station_id": "churu_wmo_42170",
+        "observed_sampled_min_c": 13.7,
+        "observed_hours_utc": [
+          "2026-01-22T15:00:00Z",
+          "2026-01-22T18:00:00Z",
+          "2026-01-22T21:00:00Z",
+          "2026-01-23T00:00:00Z"
+        ],
+        "persistence_pred_c": 10.4,
+        "model_preds_c": {
+          "ecmwf_ifs025": 13.5,
+          "gfs_global": 12.7,
+          "icon_global": 15.6,
+          "jma_seamless": 14.0,
+          "gem_global": 15.3,
+          "meteofrance_arpege_world": 14.1,
+          "ukmo_global_deterministic_10km": 13.2
+        },
+        "ensemble_median_c": 14.0,
+        "model_spread_range_c": 2.9000000000000004,
+        "model_spread_stdev_c": 1.065922359363231,
+        "lead_hours_label": "fixed-lead previous_day1 (24h prior benchmark)"
+      },
+      {
+        "night_date": "2026-01-24",
+        "station_id": "churu_wmo_42170",
+        "observed_sampled_min_c": 6.4,
+        "observed_hours_utc": [
+          "2026-01-23T15:00:00Z",
+          "2026-01-23T18:00:00Z",
+          "2026-01-23T21:00:00Z",
+          "2026-01-24T00:00:00Z"
+        ],
+        "persistence_pred_c": 13.7,
+        "model_preds_c": {
+          "ecmwf_ifs025": 4.9,
+          "gfs_global": 7.9,
+          "icon_global": 7.3,
+          "jma_seamless": 5.6,
+          "gem_global": 1.1,
+          "meteofrance_arpege_world": 5.6,
+          "ukmo_global_deterministic_10km": 3.5
+        },
+        "ensemble_median_c": 5.6,
+        "model_spread_range_c": 6.800000000000001,
+        "model_spread_stdev_c": 2.301241900738444,
+        "lead_hours_label": "fixed-lead previous_day1 (24h prior benchmark)"
+      },
+      {
+        "night_date": "2026-01-25",
+        "station_id": "churu_wmo_42170",
+        "observed_sampled_min_c": 4.6,
+        "observed_hours_utc": [
+          "2026-01-24T15:00:00Z",
+          "2026-01-24T18:00:00Z",
+          "2026-01-24T21:00:00Z",
+          "2026-01-25T00:00:00Z"
+        ],
+        "persistence_pred_c": 6.4,
+        "model_preds_c": {
+          "ecmwf_ifs025": 4.2,
+          "gfs_global": 7.5,
+          "icon_global": 6.3,
+          "jma_seamless": 6.6,
+          "gem_global": 1.9,
+          "meteofrance_arpege_world": 6.2,
+          "ukmo_global_deterministic_10km": 5.0
+        },
+        "ensemble_median_c": 6.2,
+        "model_spread_range_c": 5.6,
+        "model_spread_stdev_c": 1.877434926904766,
+        "lead_hours_label": "fixed-lead previous_day1 (24h prior benchmark)"
+      },
+      {
+        "night_date": "2026-01-26",
+        "station_id": "churu_wmo_42170",
+        "observed_sampled_min_c": 3.8,
+        "observed_hours_utc": [
+          "2026-01-25T15:00:00Z",
+          "2026-01-25T18:00:00Z",
+          "2026-01-25T21:00:00Z",
+          "2026-01-26T00:00:00Z"
+        ],
+        "persistence_pred_c": 4.6,
+        "model_preds_c": {
+          "ecmwf_ifs025": 2.7,
+          "gfs_global": 9.1,
+          "icon_global": 7.2,
+          "jma_seamless": 5.7,
+          "gem_global": 0.8,
+          "meteofrance_arpege_world": 5.3,
+          "ukmo_global_deterministic_10km": 3.3
+        },
+        "ensemble_median_c": 5.3,
+        "model_spread_range_c": 8.299999999999999,
+        "model_spread_stdev_c": 2.826490335919728,
+        "lead_hours_label": "fixed-lead previous_day1 (24h prior benchmark)"
+      },
+      {
+        "night_date": "2026-01-27",
+        "station_id": "churu_wmo_42170",
+        "observed_sampled_min_c": 10.4,
+        "observed_hours_utc": [
+          "2026-01-26T15:00:00Z",
+          "2026-01-26T18:00:00Z",
+          "2026-01-26T21:00:00Z",
+          "2026-01-27T00:00:00Z"
+        ],
+        "persistence_pred_c": 3.8,
+        "model_preds_c": {
+          "ecmwf_ifs025": 10.0,
+          "gfs_global": 12.2,
+          "icon_global": 10.0,
+          "jma_seamless": 11.8,
+          "gem_global": 7.8,
+          "meteofrance_arpege_world": 10.3,
+          "ukmo_global_deterministic_10km": 9.6
+        },
+        "ensemble_median_c": 10.3,
+        "model_spread_range_c": 4.3999999999999995,
+        "model_spread_stdev_c": 1.4581462465028932,
+        "lead_hours_label": "fixed-lead previous_day1 (24h prior benchmark)"
+      },
+      {
+        "night_date": "2026-01-28",
+        "station_id": "churu_wmo_42170",
+        "observed_sampled_min_c": 11.2,
+        "observed_hours_utc": [
+          "2026-01-27T15:00:00Z",
+          "2026-01-27T18:00:00Z",
+          "2026-01-27T21:00:00Z",
+          "2026-01-28T00:00:00Z"
+        ],
+        "persistence_pred_c": 10.4,
+        "model_preds_c": {
+          "ecmwf_ifs025": 8.4,
+          "gfs_global": 10.5,
+          "icon_global": 10.4,
+          "jma_seamless": 10.2,
+          "gem_global": 10.1,
+          "meteofrance_arpege_world": 9.0,
+          "ukmo_global_deterministic_10km": 10.9
+        },
+        "ensemble_median_c": 10.2,
+        "model_spread_range_c": 2.5,
+        "model_spread_stdev_c": 0.8938946353165003,
+        "lead_hours_label": "fixed-lead previous_day1 (24h prior benchmark)"
+      },
+      {
+        "night_date": "2026-01-29",
+        "station_id": "churu_wmo_42170",
+        "observed_sampled_min_c": 7.7,
+        "observed_hours_utc": [
+          "2026-01-28T15:00:00Z",
+          "2026-01-28T18:00:00Z",
+          "2026-01-28T21:00:00Z",
+          "2026-01-29T00:00:00Z"
+        ],
+        "persistence_pred_c": 11.2,
+        "model_preds_c": {
+          "ecmwf_ifs025": 6.5,
+          "gfs_global": 11.4,
+          "icon_global": 10.8,
+          "jma_seamless": 9.1,
+          "gem_global": 4.6,
+          "meteofrance_arpege_world": 6.5,
+          "ukmo_global_deterministic_10km": 6.0
+        },
+        "ensemble_median_c": 6.5,
+        "model_spread_range_c": 6.800000000000001,
+        "model_spread_stdev_c": 2.597984566837111,
+        "lead_hours_label": "fixed-lead previous_day1 (24h prior benchmark)"
+      }
+    ],
+    "metrics": [
+      {
+        "strategy_id": "ecmwf_ifs025",
+        "display_name": "ECMWF IFS",
+        "n_valid_nights": 19,
+        "mae_c": 0.953,
+        "rmse_c": 1.156,
+        "bias_c": -0.816,
+        "max_abs_error_c": 2.8,
+        "obs_le_5c": 5,
+        "pred_le_5c": 7,
+        "cold_hits_le_5c": 5,
+        "cold_misses_le_5c": 0,
+        "cold_false_positives_le_5c": 2
+      },
+      {
+        "strategy_id": "gfs_global",
+        "display_name": "NOAA GFS",
+        "n_valid_nights": 19,
+        "mae_c": 3.142,
+        "rmse_c": 3.467,
+        "bias_c": 2.963,
+        "max_abs_error_c": 5.4,
+        "obs_le_5c": 5,
+        "pred_le_5c": 0,
+        "cold_hits_le_5c": 0,
+        "cold_misses_le_5c": 5,
+        "cold_false_positives_le_5c": 0
+      },
+      {
+        "strategy_id": "icon_global",
+        "display_name": "DWD ICON",
+        "n_valid_nights": 19,
+        "mae_c": 2.058,
+        "rmse_c": 2.428,
+        "bias_c": 1.932,
+        "max_abs_error_c": 5.1,
+        "obs_le_5c": 5,
+        "pred_le_5c": 0,
+        "cold_hits_le_5c": 0,
+        "cold_misses_le_5c": 5,
+        "cold_false_positives_le_5c": 0
+      },
+      {
+        "strategy_id": "jma_seamless",
+        "display_name": "JMA",
+        "n_valid_nights": 19,
+        "mae_c": 2.784,
+        "rmse_c": 3.373,
+        "bias_c": -2.047,
+        "max_abs_error_c": 6.2,
+        "obs_le_5c": 5,
+        "pred_le_5c": 8,
+        "cold_hits_le_5c": 3,
+        "cold_misses_le_5c": 2,
+        "cold_false_positives_le_5c": 5
+      },
+      {
+        "strategy_id": "gem_global",
+        "display_name": "GEM",
+        "n_valid_nights": 19,
+        "mae_c": 3.189,
+        "rmse_c": 3.369,
+        "bias_c": -3.021,
+        "max_abs_error_c": 5.3,
+        "obs_le_5c": 5,
+        "pred_le_5c": 13,
+        "cold_hits_le_5c": 5,
+        "cold_misses_le_5c": 0,
+        "cold_false_positives_le_5c": 8
+      },
+      {
+        "strategy_id": "meteofrance_arpege_world",
+        "display_name": "M\u00e9t\u00e9o-France ARPEGE",
+        "n_valid_nights": 19,
+        "mae_c": 1.184,
+        "rmse_c": 1.509,
+        "bias_c": 0.574,
+        "max_abs_error_c": 3.3,
+        "obs_le_5c": 5,
+        "pred_le_5c": 0,
+        "cold_hits_le_5c": 0,
+        "cold_misses_le_5c": 5,
+        "cold_false_positives_le_5c": 0
+      },
+      {
+        "strategy_id": "ukmo_global_deterministic_10km",
+        "display_name": "UKMO",
+        "n_valid_nights": 19,
+        "mae_c": 1.116,
+        "rmse_c": 1.344,
+        "bias_c": -0.642,
+        "max_abs_error_c": 2.9,
+        "obs_le_5c": 5,
+        "pred_le_5c": 8,
+        "cold_hits_le_5c": 5,
+        "cold_misses_le_5c": 0,
+        "cold_false_positives_le_5c": 3
+      },
+      {
+        "strategy_id": "ensemble_median",
+        "display_name": "Ensemble Median (7 models)",
+        "n_valid_nights": 19,
+        "mae_c": 0.895,
+        "rmse_c": 1.012,
+        "bias_c": -0.084,
+        "max_abs_error_c": 1.6,
+        "obs_le_5c": 5,
+        "pred_le_5c": 3,
+        "cold_hits_le_5c": 3,
+        "cold_misses_le_5c": 2,
+        "cold_false_positives_le_5c": 0
+      },
+      {
+        "strategy_id": "persistence",
+        "display_name": "Persistence (prior night)",
+        "n_valid_nights": 19,
+        "mae_c": 2.553,
+        "rmse_c": 3.262,
+        "bias_c": 0.289,
+        "max_abs_error_c": 7.3,
+        "obs_le_5c": 5,
+        "pred_le_5c": 5,
+        "cold_hits_le_5c": 2,
+        "cold_misses_le_5c": 3,
+        "cold_false_positives_le_5c": 3
+      }
+    ],
+    "mean_model_spread_range_c": 7.105,
+    "max_model_spread_range_c": 10.7,
+    "mean_model_spread_stdev_c": 2.495,
+    "strongest_model_mae": "ECMWF IFS",
+    "weakest_model_mae": "GEM"
+  },
+  "ogimet_03z_separate_crosscheck": [
+    {
+      "date": "2026-01-03",
+      "ghcnh_sampled_min_c": 8.4,
+      "ogimet_03z_tmin_c": 8.3
+    },
+    {
+      "date": "2026-01-06",
+      "ghcnh_sampled_min_c": 9.2,
+      "ogimet_03z_tmin_c": 8.6
+    },
+    {
+      "date": "2026-01-07",
+      "ghcnh_sampled_min_c": 7.2,
+      "ogimet_03z_tmin_c": 6.8
+    },
+    {
+      "date": "2026-01-08",
+      "ghcnh_sampled_min_c": 6.2,
+      "ogimet_03z_tmin_c": 5.2
+    },
+    {
+      "date": "2026-01-11",
+      "ghcnh_sampled_min_c": 2.7,
+      "ogimet_03z_tmin_c": 2.0
+    },
+    {
+      "date": "2026-01-12",
+      "ghcnh_sampled_min_c": 2.0,
+      "ogimet_03z_tmin_c": 1.3
+    },
+    {
+      "date": "2026-01-13",
+      "ghcnh_sampled_min_c": 7.4,
+      "ogimet_03z_tmin_c": 6.3
+    },
+    {
+      "date": "2026-01-14",
+      "ghcnh_sampled_min_c": 6.4,
+      "ogimet_03z_tmin_c": 4.5
+    },
+    {
+      "date": "2026-01-15",
+      "ghcnh_sampled_min_c": 5.0,
+      "ogimet_03z_tmin_c": 3.7
+    },
+    {
+      "date": "2026-01-16",
+      "ghcnh_sampled_min_c": 6.6,
+      "ogimet_03z_tmin_c": 5.7
+    },
+    {
+      "date": "2026-01-17",
+      "ghcnh_sampled_min_c": 9.6,
+      "ogimet_03z_tmin_c": 9.0
+    },
+    {
+      "date": "2026-01-18",
+      "ghcnh_sampled_min_c": 10.0,
+      "ogimet_03z_tmin_c": 9.6
+    },
+    {
+      "date": "2026-01-23",
+      "ghcnh_sampled_min_c": 13.7,
+      "ogimet_03z_tmin_c": 13.5
+    },
+    {
+      "date": "2026-01-24",
+      "ghcnh_sampled_min_c": 6.4,
+      "ogimet_03z_tmin_c": 5.4
+    },
+    {
+      "date": "2026-01-25",
+      "ghcnh_sampled_min_c": 4.6,
+      "ogimet_03z_tmin_c": 2.6
+    },
+    {
+      "date": "2026-01-26",
+      "ghcnh_sampled_min_c": 3.8,
+      "ogimet_03z_tmin_c": 2.7
+    },
+    {
+      "date": "2026-01-27",
+      "ghcnh_sampled_min_c": 10.4,
+      "ogimet_03z_tmin_c": 10.1
+    },
+    {
+      "date": "2026-01-28",
+      "ghcnh_sampled_min_c": 11.2,
+      "ogimet_03z_tmin_c": 10.8
+    },
+    {
+      "date": "2026-01-29",
+      "ghcnh_sampled_min_c": 7.7,
+      "ogimet_03z_tmin_c": 7.0
+    },
+    {
+      "date": "2026-12-02",
+      "ghcnh_sampled_min_c": 11.0,
+      "ogimet_03z_tmin_c": 10.5
+    },
+    {
+      "date": "2026-12-04",
+      "ghcnh_sampled_min_c": 10.0,
+      "ogimet_03z_tmin_c": 9.0
+    },
+    {
+      "date": "2026-12-05",
+      "ghcnh_sampled_min_c": 14.0,
+      "ogimet_03z_tmin_c": 13.0
+    },
+    {
+      "date": "2026-12-06",
+      "ghcnh_sampled_min_c": 13.0,
+      "ogimet_03z_tmin_c": 12.4
+    },
+    {
+      "date": "2026-12-09",
+      "ghcnh_sampled_min_c": 12.6,
+      "ogimet_03z_tmin_c": 11.7
+    },
+    {
+      "date": "2026-12-10",
+      "ghcnh_sampled_min_c": 15.2,
+      "ogimet_03z_tmin_c": 14.6
+    },
+    {
+      "date": "2026-12-12",
+      "ghcnh_sampled_min_c": 15.2,
+      "ogimet_03z_tmin_c": 14.9
+    },
+    {
+      "date": "2026-12-13",
+      "ghcnh_sampled_min_c": 10.6,
+      "ogimet_03z_tmin_c": 9.5
+    },
+    {
+      "date": "2026-12-15",
+      "ghcnh_sampled_min_c": 5.0,
+      "ogimet_03z_tmin_c": 4.8
+    },
+    {
+      "date": "2026-12-16",
+      "ghcnh_sampled_min_c": 5.4,
+      "ogimet_03z_tmin_c": 5.2
+    }
+  ]
+}

@@ -1,4 +1,8 @@
-"""Read-only API Lambda handler behind API Gateway HTTP API (pala-v2-dev)."""
+"""Read-only API Lambda handler behind API Gateway HTTP API (pala-v2-dev).
+
+Public weather and market GET endpoints read strictly from persisted DynamoDB
+items or bundled sanitized research data and never trigger upstream HTTP calls.
+"""
 from __future__ import annotations
 
 import json
@@ -6,18 +10,23 @@ import os
 from dataclasses import asdict
 from datetime import datetime, timezone
 from decimal import Decimal
+from pathlib import Path
 from typing import Any, Callable
 
-from pala_cloud.assessment import assess_churu_night
+from pala_cloud.assessment import parse_utc, revalidate_persisted_assessment
 from pala_cloud.config import (
     CHURU_STATION,
+    MAX_LIVE_FORECAST_AGE_HOURS,
     PILOT_LOCATIONS,
     PILOT_LOCATION_MAP,
     current_ist_night_date,
     evaluate_gps_location,
 )
-from pala_cloud.market import fetch_market_prices
-from pala_cloud.open_meteo import fetch_churu_seven_models, fetch_point_weather
+from pala_cloud.market import AGMARKNET_PORTAL_URL
+from pala_cloud.open_meteo import fetch_point_weather
+
+INSIGHTS_REPORT_PATH = Path(__file__).resolve().parent / "data" / "t06_validation_report.json"
+MAX_MARKET_CACHE_HOURS = 24.0
 
 
 def _from_dynamodb(obj: Any) -> Any:
@@ -41,14 +50,46 @@ def _json_response(status: int, payload: dict) -> dict:
     }
 
 
+def _is_fresh_iso(raw_iso: Any, now_utc: datetime, max_hours: float) -> bool:
+    if not raw_iso:
+        return False
+    try:
+        dt = parse_utc(str(raw_iso))
+    except (TypeError, ValueError):
+        return False
+    age_h = (now_utc - dt).total_seconds() / 3600.0
+    return -0.1 <= age_h <= max_hours
+
+
+def _load_insights_payload() -> dict:
+    if not INSIGHTS_REPORT_PATH.is_file():
+        return {
+            "available": False,
+            "t06_status": "BLOCKED",
+            "qualification": "Phase 1B validation report not bundled in cloud deployment.",
+            "report": None,
+        }
+    data = json.loads(INSIGHTS_REPORT_PATH.read_text(encoding="utf-8"))
+    return {
+        "available": True,
+        "t06_status": "BLOCKED",
+        "qualification": (
+            "Preliminary temperature-validation evidence only. T06 remains BLOCKED because December "
+            "Single Runs use assumed publication delays (4.5–6.0 h) rather than independently verified "
+            "publication timestamps. Station air temperature does not prove field-level frost accuracy."
+        ),
+        "report": data,
+    }
+
+
 def handle_api_request(
     event: dict,
     *,
     table: Any,
     point_weather_fetcher: Callable[..., dict] = fetch_point_weather,
-    seven_model_fetcher: Callable[..., tuple[list[dict], list[dict[str, str]]]] = fetch_churu_seven_models,
-    market_fetcher: Callable[..., dict] = fetch_market_prices,
+    now_utc: datetime | None = None,
 ) -> dict:
+    ref_now = (now_utc or datetime.now(timezone.utc)).astimezone(timezone.utc)
     rc = event.get("requestContext") or {}
     http_ctx = rc.get("http") or {}
     method = str(http_ctx.get("method") or event.get("httpMethod") or "GET").upper()
@@ -73,9 +114,9 @@ def handle_api_request(
                 "service": "pala-v2-cloud-api",
                 "cloud": "aws-sam",
                 "stack": os.getenv("PALA_STACK_NAME", "pala-v2-dev"),
-                "timestamp_utc": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+                "timestamp_utc": ref_now.isoformat().replace("+00:00", "Z"),
                 "database": {"engine": "dynamodb", "ok": db_ok, "error": db_err},
-                "market_api_key_configured": bool(os.getenv("DATA_GOV_IN_API_KEY", "").strip()),
+                "persisted_read_only": True,
                 "live_actionable_alerts": False,
             },
         )
@@ -107,26 +148,46 @@ def handle_api_request(
         if path == "/api/locations/check-gps":
             return _json_response(200, gps_res)
 
-        # Ephemeral local Open-Meteo weather; precise GPS coords are NEVER written to DynamoDB
         weather: dict | None = None
         weather_error: str | None = None
         area_label = "Your GPS location"
         lat = body.get("latitude")
         lon = body.get("longitude")
-        if gps_res["status"] in ("SUGGEST_CHURU", "UNSUPPORTED_AREA") and lat is not None and lon is not None:
-            area_label = (
-                "Near Churu, Rajasthan"
-                if gps_res["status"] == "SUGGEST_CHURU"
-                else f"Area near {float(lat):.1f}°N, {float(lon):.1f}°E"
+        target_night = current_ist_night_date(ref_now)
+
+        if gps_res["status"] == "SUGGEST_CHURU":
+            area_label = "Near Churu, Rajasthan"
+            # Read persisted Churu snapshot cleanly without hitting upstream Open-Meteo
+            resp = table.get_item(
+                Key={
+                    "pk": f"PILOT_WEATHER#{CHURU_STATION.location_id}",
+                    "sk": f"NIGHT#{target_night.isoformat()}",
+                }
             )
+            item = resp.get("Item")
+            if item:
+                clean = _from_dynamodb(item)
+                if _is_fresh_iso(clean.get("fetched_at_utc"), ref_now, MAX_LIVE_FORECAST_AGE_HOURS):
+                    weather = {
+                        "current_temperature_c": clean.get("current_temperature_c"),
+                        "current_observed_time_utc": clean.get("current_observed_time_utc"),
+                        "tonight_min_c": clean.get("tonight_min_c"),
+                        "fetched_at_utc": clean.get("fetched_at_utc"),
+                        "source": clean.get("source", "Open-Meteo ECMWF IFS"),
+                    }
+        elif gps_res["status"] == "UNSUPPORTED_AREA" and lat is not None and lon is not None:
+            area_label = f"Area near {float(lat):.1f}°N, {float(lon):.1f}°E"
+            # Bounded ephemeral coordinate weather without persisting GPS coordinates
             try:
                 weather = point_weather_fetcher(
                     latitude=float(lat),
                     longitude=float(lon),
-                    target_night_date=current_ist_night_date(),
+                    target_night_date=target_night,
+                    timeout_s=5,
                 )
             except Exception as exc:
                 weather_error = str(exc)
+
         return _json_response(
             200,
             {
@@ -143,15 +204,32 @@ def handle_api_request(
         loc = PILOT_LOCATION_MAP.get(loc_id)
         if loc is None:
             return _json_response(404, {"detail": "Unknown pilot location"})
-        target_night = current_ist_night_date()
-        try:
-            weather = point_weather_fetcher(
-                latitude=loc.latitude,
-                longitude=loc.longitude,
-                target_night_date=target_night,
+        target_night = current_ist_night_date(ref_now)
+        resp = table.get_item(
+            Key={
+                "pk": f"PILOT_WEATHER#{loc.location_id}",
+                "sk": f"NIGHT#{target_night.isoformat()}",
+            }
+        )
+        item = resp.get("Item")
+        if not item:
+            return _json_response(
+                200,
+                {
+                    "location_id": loc.location_id,
+                    "location_name": loc.name,
+                    "district": loc.district,
+                    "night_date": target_night.isoformat(),
+                    "assessment_available": loc.location_id == CHURU_STATION.location_id,
+                    "current_temperature_c": None,
+                    "current_observed_time_utc": None,
+                    "tonight_min_c": None,
+                    "fetched_at_utc": None,
+                    "stale": True,
+                },
             )
-        except Exception as exc:
-            return _json_response(503, {"detail": str(exc)})
+        clean = _from_dynamodb(item)
+        fresh = _is_fresh_iso(clean.get("fetched_at_utc"), ref_now, MAX_LIVE_FORECAST_AGE_HOURS)
         return _json_response(
             200,
             {
@@ -160,75 +238,113 @@ def handle_api_request(
                 "district": loc.district,
                 "night_date": target_night.isoformat(),
                 "assessment_available": loc.location_id == CHURU_STATION.location_id,
-                **weather,
+                "current_temperature_c": clean.get("current_temperature_c") if fresh else None,
+                "current_observed_time_utc": clean.get("current_observed_time_utc") if fresh else None,
+                "tonight_min_c": clean.get("tonight_min_c") if fresh else None,
+                "fetched_at_utc": clean.get("fetched_at_utc"),
+                "stale": not fresh,
             },
         )
 
     if method == "GET" and path == "/api/assessment/churu/live":
-        target_night = current_ist_night_date()
-        force_refresh = str(query.get("refresh") or "").lower() == "true"
-        if not force_refresh:
-            resp = table.get_item(
-                Key={
-                    "pk": f"ASSESSMENT#{CHURU_STATION.location_id}",
-                    "sk": f"NIGHT#{target_night.isoformat()}",
-                }
-            )
-            item = resp.get("Item")
-            if item:
-                clean = _from_dynamodb(item)
-                return _json_response(
-                    200,
-                    {
-                        "assessment": clean["assessment"],
-                        "current_temperature_c": clean.get("current_temperature_c"),
-                        "current_observed_time_utc": clean.get("current_observed_time_utc"),
-                        "fetch_errors": clean.get("fetch_errors", []),
-                        "used_cache": True,
-                    },
-                )
-
-        # Read-only API Lambda computes live screening in-memory without mutating DynamoDB
-        points, errors = seven_model_fetcher(
-            latitude=CHURU_STATION.latitude,
-            longitude=CHURU_STATION.longitude,
+        # Strictly reads persisted DynamoDB snapshot and re-enforces 12-hour freshness guard
+        target_night = current_ist_night_date(ref_now)
+        resp = table.get_item(
+            Key={
+                "pk": f"ASSESSMENT#{CHURU_STATION.location_id}",
+                "sk": f"NIGHT#{target_night.isoformat()}",
+            }
         )
-        cur_weather: dict | None = None
-        try:
-            cur_weather = point_weather_fetcher(
-                latitude=CHURU_STATION.latitude,
-                longitude=CHURU_STATION.longitude,
+        item = resp.get("Item")
+        if not item:
+            assessment = revalidate_persisted_assessment(
+                None,
                 target_night_date=target_night,
+                reference_now_utc=ref_now,
             )
-        except Exception:
-            cur_weather = None
-        assessment = assess_churu_night(
+            return _json_response(
+                200,
+                {
+                    "assessment": assessment,
+                    "current_temperature_c": None,
+                    "current_observed_time_utc": None,
+                    "fetch_errors": [],
+                    "used_cache": False,
+                },
+            )
+
+        clean = _from_dynamodb(item)
+        assessment = revalidate_persisted_assessment(
+            clean.get("assessment"),
             target_night_date=target_night,
-            forecast_points=points,
-            is_validated_for_live_alerts=False,
+            reference_now_utc=ref_now,
         )
+        is_stale = assessment["state"] == "INCOMPLETE_OR_STALE_FORECAST"
         return _json_response(
             200,
             {
                 "assessment": assessment,
-                "current_temperature_c": cur_weather["current_temperature_c"] if cur_weather else None,
+                "current_temperature_c": None if is_stale else clean.get("current_temperature_c"),
                 "current_observed_time_utc": (
-                    cur_weather["current_observed_time_utc"] if cur_weather else None
+                    None if is_stale else clean.get("current_observed_time_utc")
                 ),
-                "fetch_errors": errors,
-                "used_cache": False,
+                "fetch_errors": clean.get("fetch_errors", []),
+                "used_cache": True,
             },
         )
 
+    if method == "GET" and path == "/api/insights/churu":
+        return _json_response(200, _load_insights_payload())
+
     if method == "GET" and path in ("/api/market/prices", "/api/market/mustard"):
-        district = query.get("district")
-        return _json_response(200, market_fetcher(district=district))
+        # Strictly reads persisted DynamoDB market snapshots; zero upstream AGMARKNET HTTP calls
+        clean_dist = (query.get("district") or "").strip() or None
+        keys_to_try = [f"MARKET#Rajasthan:{clean_dist}", "MARKET#Rajasthan:ALL"] if clean_dist else ["MARKET#Rajasthan:ALL"]
+        for pk in keys_to_try:
+            resp = table.get_item(Key={"pk": pk, "sk": "LATEST"})
+            item = resp.get("Item")
+            if item:
+                clean = _from_dynamodb(item)
+                payload = dict(clean.get("payload") or {})
+                if _is_fresh_iso(clean.get("fetched_at_utc"), ref_now, MAX_MARKET_CACHE_HOURS) and payload:
+                    if clean_dist and pk == "MARKET#Rajasthan:ALL" and payload.get("prices_retrieved"):
+                        payload["requested_district"] = clean_dist
+                        payload["scope"] = "rajasthan_wide"
+                    return _json_response(200, payload)
+
+        return _json_response(
+            200,
+            {
+                "commodity": "Mustard",
+                "source_name": "AGMARKNET (data.gov.in)",
+                "official_url": AGMARKNET_PORTAL_URL,
+                "status": "official_link_available",
+                "reason_code": "no_persisted_market_data",
+                "api_key_configured": False,
+                "scope": "unavailable",
+                "requested_district": clean_dist,
+                "http_status": None,
+                "checked_at_utc": ref_now.isoformat().replace("+00:00", "Z"),
+                "prices_retrieved": False,
+                "records": [],
+                "highest_comparable": None,
+                "message_en": (
+                    "Persisted mandi price records are not populated yet. Open the official AGMARKNET portal "
+                    "for dated Rajasthan prices."
+                ),
+                "message_hi": (
+                    "अभी सर्वर डेटाबेस में मंडी भाव लोड नहीं हैं। ताज़ा राजस्थान भाव देखने के लिए आधिकारिक AGMARKNET पोर्टल खोलें।"
+                ),
+            },
+        )
 
     if method == "GET" and path == "/api/alerts":
         mode = str(query.get("mode") or "ALL").upper()
         modes = ("LIVE", "REPLAY") if mode == "ALL" else (mode,)
         alerts: list[dict] = []
         for m in modes:
+            if m == "TEST":
+                continue
             pk_val = f"ALERT#{m}#{CHURU_STATION.location_id}"
             try:
                 from boto3.dynamodb.conditions import Key
