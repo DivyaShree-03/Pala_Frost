@@ -167,6 +167,8 @@ export const COPY = {
 
     // Screen 3: Research / Insights
     researchEmpty: 'Historical validation summary is not loaded locally yet.',
+    insightsLoading: 'Loading Churu validation evidence...',
+    insightsOfflineNotice: 'Showing bundled verified Churu Phase 1B archive.',
     researchUnavailableTitle: 'Historical validation unavailable',
     researchUnavailableBody: (name: string) =>
       `No verified weather-station archive is available for ${name}. Churu station validation must not be assumed to apply here.`,
@@ -305,6 +307,8 @@ export const COPY = {
 
     // Screen 3: Research / Insights
     researchEmpty: 'ऐतिहासिक सत्यापन रिपोर्ट अभी स्थानीय रूप से लोड नहीं है।',
+    insightsLoading: 'चूरू सत्यापन डेटा लोड हो रहा है...',
+    insightsOfflineNotice: 'डिवाइस में संग्रहीत चूरू का सत्यापित Phase 1B डेटा दिखाया गया है।',
     researchUnavailableTitle: 'ऐतिहासिक सत्यापन उपलब्ध नहीं',
     researchUnavailableBody: (name: string) =>
       `${name} के लिए कोई सत्यापित मौसम केंद्र अभिलेख उपलब्ध नहीं है। चूरू के परिणाम यहां लागू नहीं माने जा सकते।`,

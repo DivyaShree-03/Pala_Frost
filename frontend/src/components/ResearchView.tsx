@@ -39,6 +39,9 @@ export interface InsightsResponse {
 interface Props {
   lang: Lang;
   insights: InsightsResponse | null;
+  loading?: boolean;
+  isOfflineFallback?: boolean;
+  onRetry?: () => void;
   selectedLocationId: string | null;
   selectedLocationName: string;
   hasSelectedLocation: boolean;
@@ -47,6 +50,9 @@ interface Props {
 export function ResearchView({
   lang,
   insights,
+  loading = false,
+  isOfflineFallback = false,
+  onRetry,
   selectedLocationId,
   selectedLocationName,
   hasSelectedLocation,
@@ -101,8 +107,13 @@ export function ResearchView({
         <h1 id="research-heading" className="region-title">
           {t.churuCaseHeading}
         </h1>
-        <div className="soft-card">
-          <p className="muted">{t.researchEmpty}</p>
+        <div className="soft-card stack">
+          <p className="muted">{loading ? t.insightsLoading : t.researchEmpty}</p>
+          {!loading && onRetry && (
+            <button type="button" className="btn-secondary align-start" onClick={onRetry}>
+              {t.retryMarketBtn}
+            </button>
+          )}
         </div>
       </section>
     );
@@ -130,6 +141,17 @@ export function ResearchView({
           </button>
         )}
       </div>
+
+      {isOfflineFallback && (
+        <div className="row-between">
+          <p className="market-scope-note">{t.insightsOfflineNotice}</p>
+          {onRetry && (
+            <button type="button" className="btn-ghost" onClick={onRetry}>
+              {t.retryMarketBtn}
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Observed vs Predicted Summary (Churu WMO 42170 only) */}
       <div className="soft-card">

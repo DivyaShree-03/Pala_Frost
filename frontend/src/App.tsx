@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { fetchJsonWithTimeout, RequestTimeoutError } from './api';
 import { BottomNav, type PrimaryTab } from './components/BottomNav';
 import {
   LocationHeroIllustration,
@@ -7,6 +8,8 @@ import {
 } from './components/RegionIllustration';
 import { ResearchView, type InsightsResponse } from './components/ResearchView';
 import { getApiBaseUrl } from './config';
+import { CHURU_INSIGHTS_FALLBACK } from './data/churuInsightsFallback';
+import { PILOT_LOCATIONS_FALLBACK, type PilotLocation } from './data/pilotLocations';
 import {
   COPY,
   localizeCropName,
@@ -25,14 +28,6 @@ import {
   syncBackgroundAlertPreferences,
 } from './notifications';
 import { speakAssessment, stopSpeaking } from './tts';
-
-interface PilotLocation {
-  location_id: string;
-  name: string;
-  district: string;
-  latitude: number;
-  longitude: number;
-}
 
 interface GpsCheckResult {
   status: 'SUGGEST_CHURU' | 'POOR_ACCURACY' | 'UNSUPPORTED_AREA' | 'INVALID_COORDINATES';
@@ -132,12 +127,6 @@ interface MarketResponse {
   message_hi: string;
 }
 
-class RequestTimeoutError extends Error {
-  constructor() {
-    super('REQUEST_TIMEOUT');
-  }
-}
-
 type ConfirmedLocation =
   | { kind: 'pilot'; locationId: string }
   | {
@@ -147,36 +136,6 @@ type ConfirmedLocation =
       tonightMinC: number | null;
       fetchedAtUtc: string | null;
     };
-
-async function fetchJsonWithTimeout<T>(
-  url: string,
-  opts: RequestInit & { timeoutMs?: number; externalSignal?: AbortSignal } = {}
-): Promise<T> {
-  const { timeoutMs = 8000, externalSignal, ...init } = opts;
-  const controller = new AbortController();
-  let timedOut = false;
-  const timer = window.setTimeout(() => {
-    timedOut = true;
-    controller.abort();
-  }, timeoutMs);
-  const onAbort = () => controller.abort();
-  externalSignal?.addEventListener('abort', onAbort);
-  try {
-    const res = await fetch(url, { ...init, signal: controller.signal });
-    if (!res.ok) {
-      throw new Error(`HTTP ${res.status}`);
-    }
-    return (await res.json()) as T;
-  } catch (err) {
-    if (timedOut) {
-      throw new RequestTimeoutError();
-    }
-    throw err;
-  } finally {
-    window.clearTimeout(timer);
-    externalSignal?.removeEventListener('abort', onAbort);
-  }
-}
 
 function loadAlertReadMap(): Record<string, boolean> {
   try {
@@ -269,7 +228,8 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<PrimaryTab>('home');
   const [showAlerts, setShowAlerts] = useState<boolean>(false);
 
-  const [locations, setLocations] = useState<PilotLocation[]>([]);
+  const [locations, setLocations] = useState<PilotLocation[]>(PILOT_LOCATIONS_FALLBACK);
+  const locationsSyncedRef = useRef<boolean>(false);
   const [confirmedLocation, setConfirmedLocation] = useState<ConfirmedLocation | null>(() =>
     loadSavedLocation()
   );
@@ -298,6 +258,9 @@ export default function App() {
   const [alertsLastCheckedUtc, setAlertsLastCheckedUtc] = useState<string | null>(null);
 
   const [insights, setInsights] = useState<InsightsResponse | null>(null);
+  const [insightsLoading, setInsightsLoading] = useState<boolean>(false);
+  const [insightsOfflineFallback, setInsightsOfflineFallback] = useState<boolean>(false);
+  const insightsSyncedRef = useRef<boolean>(false);
   const [market, setMarket] = useState<MarketResponse | null>(null);
   const [marketLoading, setMarketLoading] = useState<boolean>(false);
 
@@ -307,11 +270,14 @@ export default function App() {
     try {
       const body = await fetchJsonWithTimeout<{ locations: PilotLocation[] }>(
         `${apiBaseUrl}/api/locations`,
-        { timeoutMs: 6000 }
+        { timeoutMs: 15000, retries: 1 }
       );
-      setLocations(body.locations);
+      if (Array.isArray(body.locations) && body.locations.length >= 6) {
+        setLocations(body.locations);
+        locationsSyncedRef.current = true;
+      }
     } catch {
-      // Offline handled cleanly.
+      // Retain bundled 6-location registry on slow network or offline startup.
     }
   }, [apiBaseUrl]);
 
@@ -319,7 +285,7 @@ export default function App() {
     try {
       const body = await fetchJsonWithTimeout<{ alerts: InAppAlert[] }>(
         `${apiBaseUrl}/api/alerts?mode=ALL`,
-        { timeoutMs: 6000 }
+        { timeoutMs: 15000, retries: 1 }
       );
       setAlerts(body.alerts);
       setAlertsLastCheckedUtc(new Date().toISOString());
@@ -329,13 +295,26 @@ export default function App() {
   }, [apiBaseUrl]);
 
   const loadInsights = useCallback(async () => {
+    setInsightsLoading(true);
     try {
       const data = await fetchJsonWithTimeout<InsightsResponse>(`${apiBaseUrl}/api/insights/churu`, {
-        timeoutMs: 6000,
+        timeoutMs: 15000,
+        retries: 1,
       });
-      setInsights(data);
+      if (data?.available && data.report) {
+        setInsights(data);
+        setInsightsOfflineFallback(false);
+        insightsSyncedRef.current = true;
+      } else {
+        setInsights((prev) => prev ?? CHURU_INSIGHTS_FALLBACK);
+        setInsightsOfflineFallback(true);
+      }
     } catch {
-      // Offline handled cleanly.
+      // Fall back to verified bundled Churu Phase 1B evidence while preserving limitations.
+      setInsights((prev) => prev ?? CHURU_INSIGHTS_FALLBACK);
+      setInsightsOfflineFallback((prev) => prev || !insightsSyncedRef.current);
+    } finally {
+      setInsightsLoading(false);
     }
   }, [apiBaseUrl]);
 
@@ -361,7 +340,8 @@ export default function App() {
         if (locationId === 'churu_wmo_42170') {
           const path = `/api/assessment/churu/live${forceRefresh ? '?refresh=true' : ''}`;
           const data = await fetchJsonWithTimeout<ChuruLiveBundle>(`${apiBaseUrl}${path}`, {
-            timeoutMs: 12000,
+            timeoutMs: 16000,
+            retries: 1,
             externalSignal: abortCtrl.signal,
           });
           if (reqId !== weatherSeqRef.current) return;
@@ -369,7 +349,7 @@ export default function App() {
         } else {
           const data = await fetchJsonWithTimeout<PilotWeatherResponse>(
             `${apiBaseUrl}/api/weather/pilot/${locationId}/live`,
-            { timeoutMs: 10000, externalSignal: abortCtrl.signal }
+            { timeoutMs: 15000, retries: 1, externalSignal: abortCtrl.signal }
           );
           if (reqId !== weatherSeqRef.current) return;
           setPilotWeatherCache((prev) => ({ ...prev, [locationId]: data }));
@@ -396,7 +376,7 @@ export default function App() {
         const qs = params.toString() ? `?${params.toString()}` : '';
         const data = await fetchJsonWithTimeout<MarketResponse>(
           `${apiBaseUrl}/api/market/prices${qs}`,
-          { timeoutMs: 25000 }
+          { timeoutMs: 25000, retries: 1 }
         );
         setMarket(data);
       } catch (err) {
@@ -472,6 +452,32 @@ export default function App() {
       : null;
 
   useEffect(() => {
+    if (activeTab === 'insights' && !insightsSyncedRef.current && !insightsLoading) {
+      void loadInsights();
+    }
+  }, [activeTab, insightsLoading, loadInsights]);
+
+  useEffect(() => {
+    const handleResumeOrOnline = () => {
+      if (document.visibilityState === 'hidden') return;
+      if (!locationsSyncedRef.current) void loadLocations();
+      if (!insightsSyncedRef.current) void loadInsights();
+      void loadAlerts();
+      if (confirmedLocation?.kind === 'pilot' && weatherError) {
+        void loadLiveWeatherForPilot(confirmedLocation.locationId, true);
+      }
+    };
+    document.addEventListener('visibilitychange', handleResumeOrOnline);
+    window.addEventListener('online', handleResumeOrOnline);
+    window.addEventListener('focus', handleResumeOrOnline);
+    return () => {
+      document.removeEventListener('visibilitychange', handleResumeOrOnline);
+      window.removeEventListener('online', handleResumeOrOnline);
+      window.removeEventListener('focus', handleResumeOrOnline);
+    };
+  }, [confirmedLocation, loadAlerts, loadInsights, loadLiveWeatherForPilot, loadLocations, weatherError]);
+
+  useEffect(() => {
     if (activeTab === 'market') {
       const targetDistrict = selectedPilotLoc?.district ?? null;
       if (!market || market.requested_district !== targetDistrict) {
@@ -517,7 +523,8 @@ export default function App() {
             longitude: fix.longitude,
             accuracy_m: fix.accuracy_m,
           }),
-          timeoutMs: 10000,
+          timeoutMs: 16000,
+          retries: 1,
         }
       );
       setGpsLoading(false);
@@ -977,17 +984,11 @@ export default function App() {
                           }}
                         >
                           <option value="">{t.manualPlaceholder}</option>
-                          {locations.length === 0 ? (
-                            <option value="churu_wmo_42170">
-                              {localizeLocationName('churu_wmo_42170', 'Churu', lang)}
+                          {locations.map((loc) => (
+                            <option key={loc.location_id} value={loc.location_id}>
+                              {localizeLocationName(loc.location_id, loc.name, lang)}
                             </option>
-                          ) : (
-                            locations.map((loc) => (
-                              <option key={loc.location_id} value={loc.location_id}>
-                                {localizeLocationName(loc.location_id, loc.name, lang)}
-                              </option>
-                            ))
-                          )}
+                          ))}
                         </select>
                       </div>
                     </div>
@@ -1043,7 +1044,20 @@ export default function App() {
                     ) : confirmedLocation.locationId !== 'churu_wmo_42170' ? (
                       <div className="stack">
                         {weatherLoading && <p className="muted">{t.loadingWeather}</p>}
-                        {weatherError && <div className="note-box">{weatherError}</div>}
+                        {weatherError && (
+                          <div className="note-box stack">
+                            <span>{weatherError}</span>
+                            <button
+                              type="button"
+                              className="btn-secondary align-start"
+                              onClick={() =>
+                                void loadLiveWeatherForPilot(confirmedLocation.locationId, true)
+                              }
+                            >
+                              {t.retryMarketBtn}
+                            </button>
+                          </div>
+                        )}
                         {!weatherLoading && !weatherError && (
                           <div className="assessment-hero tone-warn">
                             <div className="temp-display-row">
@@ -1093,7 +1107,20 @@ export default function App() {
                       /* Churu verified live weather + cold assessment */
                       <div className="stack">
                         {weatherLoading && <p className="muted">{t.loadingWeather}</p>}
-                        {weatherError && <div className="note-box">{weatherError}</div>}
+                        {weatherError && (
+                          <div className="note-box stack">
+                            <span>{weatherError}</span>
+                            <button
+                              type="button"
+                              className="btn-secondary align-start"
+                              onClick={() =>
+                                void loadLiveWeatherForPilot(confirmedLocation.locationId, true)
+                              }
+                            >
+                              {t.retryMarketBtn}
+                            </button>
+                          </div>
+                        )}
 
                         {churuLive && !weatherLoading && (
                           <div className="stack">
@@ -1165,6 +1192,9 @@ export default function App() {
               <ResearchView
                 lang={lang}
                 insights={insights}
+                loading={insightsLoading}
+                isOfflineFallback={insightsOfflineFallback}
+                onRetry={() => void loadInsights()}
                 selectedLocationId={
                   confirmedLocation?.kind === 'pilot' ? confirmedLocation.locationId : null
                 }
