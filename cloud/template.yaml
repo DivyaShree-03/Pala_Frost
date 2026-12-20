@@ -1,0 +1,283 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  Pala V2 Phase 4A backend infrastructure (pala-v2-dev).
+  Provides scheduled Churu temperature screening, DynamoDB persistence,
+  API Gateway HTTPS endpoints via a read-only API Lambda, disabled-by-default
+  EventBridge Scheduler, scoped IAM roles, and 7-day CloudWatch log retention.
+
+Parameters:
+  ScheduleState:
+    Type: String
+    Default: DISABLED
+    AllowedValues:
+      - DISABLED
+      - ENABLED
+    Description: EventBridge nightly weather ingestion schedule state (DISABLED by default).
+  DataGovInApiKey:
+    Type: String
+    Default: ''
+    NoEcho: true
+    Description: Optional data.gov.in AGMARKNET API key injected securely at execution time.
+  CorsAllowOrigin:
+    Type: String
+    Default: '*'
+    Description: Allowed CORS origin for API Gateway HTTP API.
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Timeout: 25
+    MemorySize: 256
+    Architectures:
+      - x86_64
+    Environment:
+      Variables:
+        PALA_STACK_NAME: !Ref AWS::StackName
+        PALA_DYNAMODB_TABLE: !Ref PalaStateTable
+        PALA_LIVE_ALERTS_ENABLED: 'false'
+
+Resources:
+  PalaStateTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub '${AWS::StackName}-state'
+      BillingMode: PAY_PER_REQUEST
+      SSESpecification:
+        SSEEnabled: true
+      TimeToLiveSpecification:
+        AttributeName: expires_at
+        Enabled: true
+      AttributeDefinitions:
+        - AttributeName: pk
+          AttributeType: S
+        - AttributeName: sk
+          AttributeType: S
+      KeySchema:
+        - AttributeName: pk
+          KeyType: HASH
+        - AttributeName: sk
+          KeyType: RANGE
+
+  WeatherAssessmentLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-weather-assessment'
+      RetentionInDays: 7
+
+  ReadOnlyApiLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-api'
+      RetentionInDays: 7
+
+  WeatherAssessmentRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub '${AWS::StackName}-weather-role'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: ScopedCloudWatchLogs
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${AWS::StackName}-weather-assessment:*'
+        - PolicyName: ScopedDynamoWriteAssessment
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:Query
+                Resource: !GetAtt PalaStateTable.Arn
+
+  ReadOnlyApiRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub '${AWS::StackName}-api-role'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: ScopedCloudWatchLogs
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${AWS::StackName}-api:*'
+        - PolicyName: ScopedDynamoReadOnly
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - dynamodb:DescribeTable
+                  - dynamodb:GetItem
+                  - dynamodb:Query
+                Resource: !GetAtt PalaStateTable.Arn
+
+  WeatherAssessmentFunction:
+    Type: AWS::Serverless::Function
+    DependsOn: WeatherAssessmentLogGroup
+    Properties:
+      FunctionName: !Sub '${AWS::StackName}-weather-assessment'
+      CodeUri: src/
+      Handler: pala_cloud.weather_handler.lambda_handler
+      Role: !GetAtt WeatherAssessmentRole.Arn
+      Description: Fetches 7 Open-Meteo NWP models for Churu WMO 42170 and persists screening snapshots to DynamoDB.
+
+  PalaHttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: v1
+      CorsConfiguration:
+        AllowOrigins:
+          - !Ref CorsAllowOrigin
+        AllowMethods:
+          - GET
+          - POST
+          - OPTIONS
+        AllowHeaders:
+          - Content-Type
+          - Accept
+
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    DependsOn: ReadOnlyApiLogGroup
+    Properties:
+      FunctionName: !Sub '${AWS::StackName}-api'
+      CodeUri: src/
+      Handler: pala_cloud.api_handler.lambda_handler
+      Role: !GetAtt ReadOnlyApiRole.Arn
+      Description: Read-only DynamoDB API + ephemeral Open-Meteo & AGMARKNET proxy for Pala V2.
+      Environment:
+        Variables:
+          DATA_GOV_IN_API_KEY: !Ref DataGovInApiKey
+      Events:
+        Health:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PalaHttpApi
+            Path: /health
+            Method: GET
+        Locations:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PalaHttpApi
+            Path: /api/locations
+            Method: GET
+        CheckGps:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PalaHttpApi
+            Path: /api/locations/check-gps
+            Method: POST
+        GpsWeather:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PalaHttpApi
+            Path: /api/weather/gps-weather
+            Method: POST
+        PilotLiveWeather:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PalaHttpApi
+            Path: /api/weather/pilot/{location_id}/live
+            Method: GET
+        ChuruLiveAssessment:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PalaHttpApi
+            Path: /api/assessment/churu/live
+            Method: GET
+        MarketPrices:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PalaHttpApi
+            Path: /api/market/prices
+            Method: GET
+        MarketMustard:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PalaHttpApi
+            Path: /api/market/mustard
+            Method: GET
+        AlertsList:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref PalaHttpApi
+            Path: /api/alerts
+            Method: GET
+
+  SchedulerInvokeRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub '${AWS::StackName}-scheduler-role'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: scheduler.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+      Policies:
+        - PolicyName: InvokeWeatherLambdaOnly
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource: !GetAtt WeatherAssessmentFunction.Arn
+
+  NightlyWeatherSchedule:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Name: !Sub '${AWS::StackName}-nightly-weather'
+      Description: Disabled-by-default nightly Churu weather screening schedule.
+      State: !Ref ScheduleState
+      ScheduleExpression: cron(30 17 * * ? *)
+      ScheduleExpressionTimezone: Asia/Kolkata
+      FlexibleTimeWindow:
+        Mode: 'OFF'
+      Target:
+        Arn: !GetAtt WeatherAssessmentFunction.Arn
+        RoleArn: !GetAtt SchedulerInvokeRole.Arn
+
+Outputs:
+  ApiHttpsUrl:
+    Description: HTTPS API Gateway base URL for VITE_API_BASE_URL
+    Value: !Sub 'https://${PalaHttpApi}.execute-api.${AWS::Region}.amazonaws.com/v1'
+  DynamoTableName:
+    Description: DynamoDB table storing weather assessments and non-actionable alerts
+    Value: !Ref PalaStateTable
+  WeatherAssessmentFunctionArn:
+    Description: Scheduled/manual weather assessment Lambda ARN
+    Value: !GetAtt WeatherAssessmentFunction.Arn
+  ApiFunctionArn:
+    Description: Read-only API Lambda ARN
+    Value: !GetAtt ApiFunction.Arn
+  NightlyScheduleName:
+    Description: EventBridge Scheduler name (DISABLED by default)
+    Value: !Ref NightlyWeatherSchedule
