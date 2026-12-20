@@ -1,4 +1,4 @@
-"""Verify the redesigned Phase 3 APK on a running Android emulator and capture 6 screen shots."""
+"""Verify the redesigned Phase 3 APK on a running Android emulator and capture 6 screenshots."""
 from __future__ import annotations
 
 import os
@@ -37,7 +37,14 @@ def dump_ui_xml(serial: str) -> str:
     return adb_run(serial, "shell", "cat", "/sdcard/pala_ui.xml", check=False).stdout
 
 
-def find_node_center(xml_str: str, *, text_contains: str | None = None, content_desc: str | None = None) -> tuple[int, int] | None:
+def find_node_center(
+    xml_str: str,
+    *,
+    exact_text: str | None = None,
+    text_contains: str | None = None,
+    content_desc: str | None = None,
+    resource_id: str | None = None,
+) -> tuple[int, int] | None:
     try:
         root = ET.fromstring(xml_str)
     except ET.ParseError:
@@ -45,10 +52,15 @@ def find_node_center(xml_str: str, *, text_contains: str | None = None, content_
     for n in root.iter("node"):
         txt = n.attrib.get("text", "")
         desc = n.attrib.get("content-desc", "")
+        rid = n.attrib.get("resource-id", "")
         ok = False
+        if exact_text is not None and txt.strip() == exact_text:
+            ok = True
         if text_contains and text_contains in txt:
             ok = True
         if content_desc and content_desc in desc:
+            ok = True
+        if resource_id and resource_id == rid:
             ok = True
         if ok:
             m = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", n.attrib.get("bounds", ""))
@@ -58,8 +70,23 @@ def find_node_center(xml_str: str, *, text_contains: str | None = None, content_
     return None
 
 
-def tap_match(serial: str, xml_str: str, *, text_contains: str | None = None, content_desc: str | None = None, wait_s: float = 1.8) -> bool:
-    pt = find_node_center(xml_str, text_contains=text_contains, content_desc=content_desc)
+def tap_match(
+    serial: str,
+    xml_str: str,
+    *,
+    exact_text: str | None = None,
+    text_contains: str | None = None,
+    content_desc: str | None = None,
+    resource_id: str | None = None,
+    wait_s: float = 1.8,
+) -> bool:
+    pt = find_node_center(
+        xml_str,
+        exact_text=exact_text,
+        text_contains=text_contains,
+        content_desc=content_desc,
+        resource_id=resource_id,
+    )
     if not pt:
         return False
     adb_run(serial, "shell", "input", "tap", str(pt[0]), str(pt[1]), check=False)
@@ -76,6 +103,11 @@ def detect_emulator() -> str:
     raise RuntimeError("No online Android emulator or device found.")
 
 
+def set_geo_fix(serial: str, lon: float, lat: float) -> None:
+    adb_run(serial, "emu", "geo", "fix", f"{lon:.6f}", f"{lat:.6f}", check=False)
+    time.sleep(1.5)
+
+
 def main() -> int:
     if not APK_PATH.is_file():
         raise RuntimeError(f"Missing debug APK at {APK_PATH}")
@@ -85,7 +117,6 @@ def main() -> int:
     if boot != "1":
         raise RuntimeError(f"Device {serial} sys.boot_completed={boot!r}")
 
-    # Wake and dismiss lockscreen before launching app
     adb_run(serial, "shell", "input", "keyevent", "KEYCODE_WAKEUP", check=False)
     adb_run(serial, "shell", "wm", "dismiss-keyguard", check=False)
 
@@ -117,61 +148,120 @@ def main() -> int:
             time.sleep(3)
             adb_run(serial, "reverse", "tcp:8000", "tcp:8000")
             adb_run(serial, "install", "-r", str(APK_PATH))
-            adb_run(serial, "shell", "pm", "grant", "in.pala.v2", "android.permission.ACCESS_FINE_LOCATION", check=False)
-            adb_run(serial, "shell", "am", "force-stop", "in.pala.v2")
+            adb_run(serial, "shell", "pm", "clear", "in.pala.v2", check=False)
+            # Set Churu coordinates on emulator before launch (lon lat order)
+            set_geo_fix(serial, 74.9167, 28.2500)
             adb_run(serial, "shell", "am", "start", "-W", "-n", "in.pala.v2/.MainActivity")
             time.sleep(5)
 
-            # 1. Initial GPS Home
+            # Wait up to 8s for WebView DOM to finish hydrating
             xml_1 = dump_ui_xml(serial)
+            for _ in range(4):
+                if "Use my location" in xml_1:
+                    break
+                time.sleep(2.0)
+                xml_1 = dump_ui_xml(serial)
             screencap(serial, SHOT_DIR / "01_initial_gps_home.png")
             print("1. Initial home captured, bytes=", len(xml_1))
 
-            # Tap Historical Example (Jan 12) or scroll down if needed
-            if not tap_match(serial, xml_1, text_contains="View Jan 12 Historical Example", wait_s=2.5):
-                adb_run(serial, "shell", "input", "swipe", "540", "1600", "540", "900", "300", check=False)
-                time.sleep(1.0)
-                xml_1b = dump_ui_xml(serial)
-                tap_match(serial, xml_1b, text_contains="View Jan 12 Historical Example", wait_s=2.5)
+            # Test runtime permission deny -> error feedback -> grant -> Churu suggestion
+            tapped_use_loc = tap_match(serial, xml_1, text_contains="Use my location", wait_s=2.0)
+            print("Tapped Use my location (deny test):", tapped_use_loc)
+            xml_perm1 = dump_ui_xml(serial)
+            denied_ok = tap_match(
+                serial,
+                xml_perm1,
+                resource_id="com.android.permissioncontroller:id/permission_deny_button",
+                text_contains="Don",
+                wait_s=2.0,
+            )
+            xml_after_deny = dump_ui_xml(serial)
+            print("GPS permission denied check:", denied_ok, "denied banner shown:", "denied" in xml_after_deny.lower())
 
-            # 2. Selected Location Home (Churu confirmed, Jan 12 historical case)
+            # Re-tap Use my location and allow foreground GPS permission
+            tap_match(serial, xml_after_deny, text_contains="Use my location", wait_s=2.0)
+            xml_perm2 = dump_ui_xml(serial)
+            allowed_ok = tap_match(
+                serial,
+                xml_perm2,
+                resource_id="com.android.permissioncontroller:id/permission_allow_foreground_only_button",
+                text_contains="While using",
+                wait_s=4.5,
+            )
+            print("GPS permission granted:", allowed_ok)
+            set_geo_fix(serial, 74.9167, 28.2500)
+            xml_suggest = dump_ui_xml(serial)
+            if "Confirm Churu" not in xml_suggest:
+                # One retry if first GPS fix took >1s after permission grant
+                tap_match(serial, xml_suggest, text_contains="Use my location", wait_s=4.5)
+                xml_suggest = dump_ui_xml(serial)
+            confirmed_churu = tap_match(serial, xml_suggest, text_contains="Confirm Churu", wait_s=4.5)
+            print("Confirmed Churu suggestion:", confirmed_churu)
+
+            # 2. Selected Location Home (Churu live weather + assessment)
             xml_2 = dump_ui_xml(serial)
             screencap(serial, SHOT_DIR / "02_selected_location_home.png")
-            print("2. Selected location home captured, bytes=", len(xml_2))
+            print("2. Selected location home captured, bytes=", len(xml_2), "has current:", "Current" in xml_2)
 
-            # Test central Listen button
+            # Test central Listen button on Home
             tapped_listen = tap_match(serial, xml_2, text_contains="Listen", content_desc="Listen", wait_s=1.5)
             print("Central Listen tapped:", tapped_listen)
 
             # 3. Switch to Hindi and capture Hindi Home
-            tap_match(serial, xml_2, text_contains="हिंदी", wait_s=1.8)
+            tap_match(serial, xml_2, text_contains="हिंदी", wait_s=2.0)
             xml_3 = dump_ui_xml(serial)
-            # Test Hindi सुनें button too
             tap_match(serial, xml_3, text_contains="सुनें", content_desc="सुनें", wait_s=1.5)
             xml_3_after = dump_ui_xml(serial)
             screencap(serial, SHOT_DIR / "03_hindi_home.png")
             print("3. Hindi home captured, bytes=", len(xml_3_after))
 
             # Switch back to EN for English screenshots of Research, Market, Alerts
-            tap_match(serial, xml_3_after, text_contains="EN", wait_s=1.2)
+            tap_match(serial, xml_3_after, text_contains="EN", wait_s=1.5)
             xml_en = dump_ui_xml(serial)
 
             # 4. Research / Insights
-            tap_match(serial, xml_en, text_contains="Insights", wait_s=2.0)
+            tap_match(serial, xml_en, text_contains="Insights", wait_s=2.5)
             screencap(serial, SHOT_DIR / "04_research.png")
             print("4. Research captured")
 
             # 5. Market
             xml_4 = dump_ui_xml(serial)
-            tap_match(serial, xml_4, text_contains="Market", wait_s=2.5)
+            tap_match(serial, xml_4, text_contains="Market", wait_s=3.5)
+            xml_5 = dump_ui_xml(serial)
             screencap(serial, SHOT_DIR / "05_market.png")
-            print("5. Market captured")
+            print("5. Market captured, status len=", len(xml_5))
 
             # 6. Alerts (opened via header Alert Bell)
-            xml_5 = dump_ui_xml(serial)
-            tap_match(serial, xml_5, content_desc="Alerts", wait_s=2.0)
+            tapped_bell = tap_match(serial, xml_5, content_desc="Alerts", wait_s=2.5)
+            xml_6 = dump_ui_xml(serial)
+            tap_match(serial, xml_6, text_contains="Listen", wait_s=1.5)
             screencap(serial, SHOT_DIR / "06_alerts.png")
-            print("6. Alerts captured")
+            print("6. Alerts captured, bell=", tapped_bell, "live disabled shown=", "Live warnings not enabled" in xml_6)
+
+            # 7. Test unsupported GPS location (Delhi: 28.6139N, 77.2090E)
+            xml_6_post = dump_ui_xml(serial)
+            tapped_home = tap_match(serial, xml_6_post, exact_text="Home", wait_s=2.0)
+            xml_home_again = dump_ui_xml(serial)
+            tapped_change = tap_match(serial, xml_home_again, exact_text="Change location", wait_s=2.0)
+            set_geo_fix(serial, 77.2090, 28.6139)
+            set_geo_fix(serial, 77.2090, 28.6139)
+            xml_reset = dump_ui_xml(serial)
+            tapped_use_delhi = tap_match(serial, xml_reset, exact_text="Use my location", wait_s=3.0)
+            xml_unsupported = dump_ui_xml(serial)
+            for _ in range(5):
+                if "Checking GPS" not in xml_unsupported:
+                    break
+                time.sleep(2.0)
+                xml_unsupported = dump_ui_xml(serial)
+            screencap(serial, SHOT_DIR / "07_unsupported_gps_weather.png")
+            print(
+                "7. Unsupported GPS weather captured:",
+                "home=", tapped_home,
+                "change=", tapped_change,
+                "use_delhi=", tapped_use_delhi,
+                "unavailable_shown=", "Frost assessment unavailable" in xml_unsupported,
+                "churu_suggested=", "Confirm Churu" in xml_unsupported,
+            )
 
         finally:
             adb_run(serial, "reverse", "--remove-all", check=False)

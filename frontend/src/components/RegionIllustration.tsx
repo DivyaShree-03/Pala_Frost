@@ -30,14 +30,16 @@ interface StationMapProps {
   selectedName: string;
   latitude: number;
   longitude: number;
-  isHistoricalDemo: boolean;
+  mapLabel: string;
+  mapCaption: string;
 }
 
 export function StationMapCard({
   selectedName,
   latitude,
   longitude,
-  isHistoricalDemo,
+  mapLabel,
+  mapCaption,
 }: StationMapProps) {
   return (
     <div className="map-card">
@@ -45,62 +47,42 @@ export function StationMapCard({
         <span className="map-title">
           {selectedName} ({latitude.toFixed(2)}°N, {longitude.toFixed(2)}°E)
         </span>
-        <span className="map-badge">
-          {isHistoricalDemo ? 'Station map · Jan 12' : 'Illustrative station map'}
-        </span>
+        <span className="map-badge">{mapLabel}</span>
       </div>
       <svg
         viewBox="0 0 320 120"
         className="map-svg"
         role="img"
-        aria-label={`Illustrative Rajasthan station map centered on ${selectedName}`}
+        aria-label={`${mapLabel}: ${selectedName}`}
       >
         <rect x="0" y="0" width="320" height="120" rx="12" fill="#EEF3EA" />
-        {/* Grid lines */}
         <line x1="0" y1="40" x2="320" y2="40" stroke="#DCE5D5" strokeWidth="1" />
         <line x1="0" y1="80" x2="320" y2="80" stroke="#DCE5D5" strokeWidth="1" />
         <line x1="80" y1="0" x2="80" y2="120" stroke="#DCE5D5" strokeWidth="1" />
         <line x1="160" y1="0" x2="160" y2="120" stroke="#DCE5D5" strokeWidth="1" />
         <line x1="240" y1="0" x2="240" y2="120" stroke="#DCE5D5" strokeWidth="1" />
 
-        {/* Stylized northern Rajasthan pilot corridor */}
         <path
-          d="M52,92 L134,34 L170,48 L194,38 L272,82"
+          d="M52,92 L134,38 L170,52 L194,42 L272,82"
           fill="none"
           stroke="#C8D6BF"
           strokeWidth="2"
           strokeDasharray="4 4"
         />
 
-        {/* Other pilot points */}
         <circle cx="52" cy="92" r="4" fill="#8EA291" />
-        <text x="52" y="106" fontSize="8.5" fill="#526054" textAnchor="middle">
-          Nagaur
-        </text>
         <circle cx="152" cy="54" r="4" fill="#8EA291" />
-        <text x="152" y="68" fontSize="8.5" fill="#526054" textAnchor="middle">
-          Fatehpur
-        </text>
-        <circle cx="196" cy="40" r="4" fill="#8EA291" />
-        <text x="200" y="30" fontSize="8.5" fill="#526054" textAnchor="middle">
-          Jhunjhunu
-        </text>
+        <circle cx="196" cy="42" r="4" fill="#8EA291" />
         <circle cx="272" cy="82" r="4" fill="#8EA291" />
-        <text x="272" y="96" fontSize="8.5" fill="#526054" textAnchor="middle">
-          Bharatpur
-        </text>
 
-        {/* Highlighted selected/Churu area */}
-        <circle cx="134" cy="34" r="18" fill="rgba(27,94,54,0.14)" stroke="#1B5E36" strokeWidth="1" />
-        <circle cx="134" cy="34" r="6" fill="#1B5E36" />
-        <circle cx="134" cy="34" r="2.4" fill="#FDF4DC" />
-        <text x="116" y="22" fontSize="10" fontWeight="700" fill="#1B5E36">
+        <circle cx="134" cy="38" r="16" fill="rgba(27,94,54,0.14)" stroke="#1B5E36" strokeWidth="1" />
+        <circle cx="134" cy="38" r="6" fill="#1B5E36" />
+        <circle cx="134" cy="38" r="2.4" fill="#FDF4DC" />
+        <text x="134" y="16" fontSize="10" fontWeight="700" fill="#1B5E36" textAnchor="middle">
           {selectedName}
         </text>
       </svg>
-      <p className="map-caption">
-        Illustrative Rajasthan pilot corridor (not live satellite imagery or farm-level boundary).
-      </p>
+      <p className="map-caption">{mapCaption}</p>
     </div>
   );
 }

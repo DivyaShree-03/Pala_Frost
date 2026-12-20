@@ -598,6 +598,52 @@ body,
   opacity: 0.78;
 }
 
+.alert-status-hero {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 22px;
+  padding: 20px 18px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.alert-bell-circle {
+  width: 56px;
+  height: 56px;
+  border-radius: 999px;
+  background: var(--mustard-soft);
+  color: var(--forest);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.alert-hero-icon {
+  width: 28px;
+  height: 28px;
+}
+
+.alert-hero-title {
+  margin: 0;
+  font-size: 1.15rem;
+  font-weight: 800;
+  text-align: center;
+}
+
+.alert-meta-grid {
+  width: 100%;
+  background: var(--ivory);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  text-align: center;
+}
+
 .alert-title {
   margin: 0;
   font-weight: 700;

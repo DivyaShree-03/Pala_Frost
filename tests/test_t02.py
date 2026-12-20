@@ -89,6 +89,64 @@ class T02LocationMappingTests(unittest.TestCase):
         self.assertTrue(gps.json()["requires_confirmation"])
         self.assertFalse(gps.json()["auto_assigned"])
 
+    def test_gps_weather_pilot_weather_and_no_gps_persistence(self) -> None:
+        import os
+        import sqlite3
+        import tempfile
+        from unittest.mock import patch
+
+        sample_point_weather = {
+            "current_temperature_c": 16.4,
+            "current_observed_time_utc": "2026-12-20T09:00:00Z",
+            "tonight_min_temperature_c": 4.2,
+            "night_window_ist": "2026-12-20 18:00 IST – 2026-12-21 08:00 IST",
+            "model_id": "ecmwf_ifs025",
+            "source_name": "Open-Meteo ECMWF IFS",
+            "fetched_at_utc": "2026-12-20T09:01:00Z",
+        }
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_file = Path(tmpdir) / "gps_privacy_check.sqlite3"
+            with (
+                patch.dict(os.environ, {"PALA_DB_PATH": str(db_file)}, clear=False),
+                patch("app.main.fetch_open_meteo_point_weather", return_value=sample_point_weather),
+            ):
+                client = TestClient(create_app())
+
+                # Unsupported area outside Churu -> local weather returned, frost assessment unavailable
+                delhi = client.post(
+                    "/api/weather/gps-weather",
+                    json={"latitude": 28.6139, "longitude": 77.2090, "accuracy_m": 30.0},
+                )
+                self.assertEqual(delhi.status_code, 200)
+                body = delhi.json()
+                self.assertEqual(body["gps"]["status"], "UNSUPPORTED_AREA")
+                self.assertFalse(body["assessment_available"])
+                self.assertEqual(body["weather"]["current_temperature_c"], 16.4)
+                self.assertEqual(body["weather"]["tonight_min_temperature_c"], 4.2)
+
+                # Pilot live weather endpoint
+                pilot = client.get("/api/weather/pilot/nagaur_demo/live")
+                self.assertEqual(pilot.status_code, 200)
+                self.assertFalse(pilot.json()["assessment_available"])
+                self.assertEqual(pilot.json()["district"], "Nagaur")
+
+                # Verify precise GPS coordinates (28.6139 / 77.2090) were NOT persisted to SQLite
+                conn = sqlite3.connect(db_file)
+                try:
+                    tables = [
+                        row[0]
+                        for row in conn.execute(
+                            "SELECT name FROM sqlite_master WHERE type='table'"
+                        ).fetchall()
+                    ]
+                    for tbl in tables:
+                        rows = conn.execute(f'SELECT * FROM "{tbl}"').fetchall()
+                        joined = repr(rows)
+                        self.assertNotIn("28.6139", joined)
+                        self.assertNotIn("77.209", joined)
+                finally:
+                    conn.close()
+
 
 if __name__ == "__main__":
     unittest.main()

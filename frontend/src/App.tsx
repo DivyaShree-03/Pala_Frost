@@ -6,13 +6,21 @@ import {
   StationMapCard,
 } from './components/RegionIllustration';
 import { ResearchView, type InsightsResponse } from './components/ResearchView';
-import { getApiBaseUrl, getDefaultApiBaseUrl, setApiBaseUrl } from './config';
-import { COPY, stateHeadline, stateNextStep, stateSummaryNote, type Lang } from './i18n';
+import { getApiBaseUrl } from './config';
+import {
+  COPY,
+  localizeCropName,
+  localizeDistrictName,
+  localizeLocationName,
+  stateHeadline,
+  stateNextStep,
+  stateSummaryNote,
+  type Lang,
+} from './i18n';
+import { acquireDeviceLocation } from './location';
 import { speakAssessment, stopSpeaking } from './tts';
 
-type AlertModeFilter = 'ALL' | 'LIVE' | 'REPLAY' | 'TEST';
-type HomeSourceMode = 'LIVE' | 'REPLAY';
-type SubView = 'none' | 'alerts' | 'settings';
+type AlertModeFilter = 'ALL' | 'REPLAY' | 'TEST';
 
 interface PilotLocation {
   location_id: string;
@@ -20,101 +28,113 @@ interface PilotLocation {
   district: string;
   latitude: number;
   longitude: number;
-  validation_status: string;
-  t06_status: string;
-  has_historical_demo: boolean;
-  coverage_note: string;
 }
 
 interface GpsCheckResult {
   status: 'SUGGEST_CHURU' | 'POOR_ACCURACY' | 'UNSUPPORTED_AREA' | 'INVALID_COORDINATES';
-  suggested_location_id: string | null;
-  suggested_location_name: string | null;
   requires_confirmation: boolean;
-  auto_assigned: boolean;
   message_en: string;
   message_hi: string;
-  disclosure: string;
 }
 
-interface ModelSummary {
-  model_id: string;
-  display_name: string;
-  full_window_min_c: number;
-  sampled_4hr_min_c: number | null;
+interface GpsWeatherResponse {
+  gps: GpsCheckResult;
+  area_label: string;
+  assessment_available: boolean;
+  weather: {
+    current_temperature_c: number | null;
+    tonight_min_c: number | null;
+    fetched_at_utc: string;
+  } | null;
+  weather_error: string | null;
+}
+
+interface PilotWeatherResponse {
+  location_id: string;
+  location_name: string;
+  district: string;
+  night_date: string;
+  assessment_available: boolean;
+  current_temperature_c: number | null;
+  tonight_min_c: number | null;
+  fetched_at_utc: string;
 }
 
 interface AssessmentPayload {
   station_id: string;
   station_name: string;
-  wmo_id: string;
   night_date: string;
-  night_window_ist: string;
-  data_mode: 'LIVE' | 'REPLAY' | 'TEST';
   state: string;
   cold_signal: string;
-  agreement: string;
-  uncertainty_level: string;
+  models_cross_threshold: boolean;
   ecmwf_full_window_min_c: number | null;
-  ensemble_median_full_window_min_c: number | null;
-  ecmwf_sampled_4hr_min_c: number | null;
-  ensemble_median_sampled_4hr_min_c: number | null;
-  model_spread_range_c: number | null;
-  model_summaries: ModelSummary[];
   fetched_at_utc: string | null;
-  threshold_c: number;
-  disclosure: string;
 }
 
-interface ObservedEvidence {
-  ghcnh_sampled_min_c: number | null;
-  ogimet_03z_tmin_c: number | null;
+interface ChuruLiveBundle {
+  assessment: AssessmentPayload;
+  current_temperature_c: number | null;
 }
 
 interface InAppAlert {
   alert_id: string;
+  location_id: string;
   location_name: string;
+  assessment_state: string;
   night_window_ist: string;
   created_at_utc: string;
   is_read: boolean;
   data_mode: 'LIVE' | 'REPLAY' | 'TEST';
   actionable: boolean;
   headline: string;
-  summary: string;
-}
-
-interface AssessmentBundle {
-  assessment: AssessmentPayload;
-  observed_evidence?: ObservedEvidence;
-  alert_outcome?: {
-    created: boolean;
-    deduplicated: boolean;
-    alert: InAppAlert | null;
-    rejection_reason: string | null;
-  };
 }
 
 interface MarketRecord {
   crop: string;
   mandi: string;
-  modal_price: string | number;
+  district: string;
+  variety: string;
+  grade: string;
+  modal_price: number;
   unit: string;
   reported_date: string;
   source: string;
+  is_highest_comparable: boolean;
+}
+
+interface HighestComparableNote {
+  crop: string;
+  variety: string;
+  grade: string;
+  reported_date: string;
+  mandi: string;
+  modal_price: number;
+  unit: string;
+  compared_markets_count: number;
 }
 
 interface MarketResponse {
-  commodity: string;
-  source_name: string;
   official_url: string;
   status: string;
-  http_status: number | null;
+  scope: string;
+  requested_district: string | null;
   checked_at_utc: string;
   prices_retrieved: boolean;
   records: MarketRecord[];
+  highest_comparable: HighestComparableNote | null;
   message_en: string;
   message_hi: string;
 }
+
+type ConfirmedLocation =
+  | { kind: 'pilot'; locationId: string }
+  | {
+      kind: 'gps_outside';
+      areaLabel: string;
+      currentTempC: number | null;
+      tonightMinC: number | null;
+      fetchedAtUtc: string | null;
+    };
 
 async function fetchJsonWithTimeout<T>(
   url: string,
@@ -140,43 +160,37 @@ async function fetchJsonWithTimeout<T>(
 function formatTimeShort(iso: string | null): string {
   if (!iso) return '--';
   try {
-    const d = new Date(iso);
-    return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   } catch {
     return iso;
   }
 }
 
 export default function App() {
+  const apiBaseUrl = getApiBaseUrl();
   const [lang, setLang] = useState<Lang>('en');
   const [activeTab, setActiveTab] = useState<PrimaryTab>('home');
-  const [subView, setSubView] = useState<SubView>('none');
+  const [showAlerts, setShowAlerts] = useState<boolean>(false);
 
-  const [apiBaseUrl, setApiBaseUrlState] = useState<string>(() => getApiBaseUrl());
-  const [draftUrl, setDraftUrl] = useState<string>(() => getApiBaseUrl());
-  const [connectionStatus, setConnectionStatus] = useState<'checking' | 'online' | 'offline'>(
-    'checking'
-  );
-
-  // Screen 1: No auto-assignment of Churu. Starts null until user confirms GPS or picks manually/demo.
   const [locations, setLocations] = useState<PilotLocation[]>([]);
-  const [selectedLocationId, setSelectedLocationId] = useState<string | null>(null);
-  const [homeMode, setHomeMode] = useState<HomeSourceMode>('LIVE');
+  const [confirmedLocation, setConfirmedLocation] = useState<ConfirmedLocation | null>(null);
 
-  const [gpsStatus, setGpsStatus] = useState<GpsCheckResult | null>(null);
+  const [gpsPendingSuggestion, setGpsPendingSuggestion] = useState<GpsWeatherResponse | null>(null);
   const [gpsErrorMsg, setGpsErrorMsg] = useState<string | null>(null);
   const [gpsLoading, setGpsLoading] = useState<boolean>(false);
 
-  const [assessmentCache, setAssessmentCache] = useState<Record<string, AssessmentBundle>>({});
-  const [assessmentLoading, setAssessmentLoading] = useState<boolean>(false);
-  const [assessmentError, setAssessmentError] = useState<string | null>(null);
-  const assessmentSeqRef = useRef<number>(0);
-  const assessmentAbortRef = useRef<AbortController | null>(null);
+  const [churuLive, setChuruLive] = useState<ChuruLiveBundle | null>(null);
+  const [pilotWeatherCache, setPilotWeatherCache] = useState<Record<string, PilotWeatherResponse>>({});
+  const [weatherLoading, setWeatherLoading] = useState<boolean>(false);
+  const [weatherError, setWeatherError] = useState<string | null>(null);
+  const weatherSeqRef = useRef<number>(0);
+  const weatherAbortRef = useRef<AbortController | null>(null);
 
   const [ttsNotice, setTtsNotice] = useState<string | null>(null);
   const [isSpeaking, setIsSpeaking] = useState<boolean>(false);
 
   const [alerts, setAlerts] = useState<InAppAlert[]>([]);
+  const [alertsLastCheckedUtc, setAlertsLastCheckedUtc] = useState<string | null>(null);
   const [alertFilter, setAlertFilter] = useState<AlertModeFilter>('ALL');
   const [alertsNotice, setAlertsNotice] = useState<string | null>(null);
 
@@ -186,267 +200,288 @@ export default function App() {
 
   const t = COPY[lang];
 
-  const probeBackend = useCallback(async (baseUrl: string) => {
-    setConnectionStatus('checking');
-    try {
-      await fetchJsonWithTimeout(`${baseUrl}/health`, { timeoutMs: 5000 });
-      setConnectionStatus('online');
-    } catch {
-      setConnectionStatus('offline');
-    }
-  }, []);
-
-  const loadLocations = useCallback(async (baseUrl: string) => {
+  const loadLocations = useCallback(async () => {
     try {
       const body = await fetchJsonWithTimeout<{ locations: PilotLocation[] }>(
-        `${baseUrl}/api/locations`,
+        `${apiBaseUrl}/api/locations`,
         { timeoutMs: 6000 }
       );
       setLocations(body.locations);
     } catch {
       // Offline handled cleanly.
     }
-  }, []);
+  }, [apiBaseUrl]);
 
-  const loadAlerts = useCallback(async (baseUrl: string, filter: AlertModeFilter = 'ALL') => {
-    try {
-      const body = await fetchJsonWithTimeout<{ alerts: InAppAlert[] }>(
-        `${baseUrl}/api/alerts?mode=${filter}`,
-        { timeoutMs: 6000 }
-      );
-      setAlerts(body.alerts);
-    } catch {
-      // Offline handled cleanly.
-    }
-  }, []);
-
-  const loadChuruAssessment = useCallback(
-    async (baseUrl: string, mode: HomeSourceMode, forceRefresh = false) => {
-      const cacheKey = `churu_wmo_42170:${mode}`;
-      if (!forceRefresh && assessmentCache[cacheKey]) {
-        setAssessmentError(null);
-        return;
-      }
-      assessmentAbortRef.current?.abort();
-      const abortCtrl = new AbortController();
-      assessmentAbortRef.current = abortCtrl;
-      const reqId = ++assessmentSeqRef.current;
-
-      setAssessmentLoading(true);
-      setAssessmentError(null);
+  const loadAlerts = useCallback(
+    async (filter: AlertModeFilter = 'ALL') => {
       try {
-        const path =
-          mode === 'REPLAY'
-            ? '/api/assessment/churu/historical-demo'
-            : `/api/assessment/churu/live${forceRefresh ? '?refresh=true' : ''}`;
-        const bundle = await fetchJsonWithTimeout<AssessmentBundle>(`${baseUrl}${path}`, {
-          timeoutMs: mode === 'LIVE' ? 12000 : 8000,
-          externalSignal: abortCtrl.signal,
-        });
-        if (reqId !== assessmentSeqRef.current) {
-          return;
-        }
-        setAssessmentCache((prev) => ({ ...prev, [cacheKey]: bundle }));
-        setConnectionStatus('online');
-        void loadAlerts(baseUrl, alertFilter);
-      } catch (err) {
-        if (abortCtrl.signal.aborted || reqId !== assessmentSeqRef.current) {
-          return;
-        }
-        setAssessmentError(err instanceof Error ? err.message : t.offlineNotice);
-      } finally {
-        if (reqId === assessmentSeqRef.current) {
-          setAssessmentLoading(false);
-        }
+        const body = await fetchJsonWithTimeout<{ alerts: InAppAlert[] }>(
+          `${apiBaseUrl}/api/alerts?mode=${filter}`,
+          { timeoutMs: 6000 }
+        );
+        setAlerts(body.alerts);
+        setAlertsLastCheckedUtc(new Date().toISOString());
+      } catch {
+        // Offline handled cleanly.
       }
     },
-    [alertFilter, assessmentCache, loadAlerts, t.offlineNotice]
+    [apiBaseUrl]
   );
 
-  const loadInsights = useCallback(async (baseUrl: string) => {
+  const loadInsights = useCallback(async () => {
     try {
-      const data = await fetchJsonWithTimeout<InsightsResponse>(`${baseUrl}/api/insights/churu`, {
+      const data = await fetchJsonWithTimeout<InsightsResponse>(`${apiBaseUrl}/api/insights/churu`, {
         timeoutMs: 6000,
       });
       setInsights(data);
     } catch {
       // Offline handled cleanly.
     }
-  }, []);
+  }, [apiBaseUrl]);
 
-  const loadMarket = useCallback(async (baseUrl: string) => {
-    setMarketLoading(true);
-    try {
-      const data = await fetchJsonWithTimeout<MarketResponse>(`${baseUrl}/api/market/mustard`, {
-        timeoutMs: 10000,
-      });
-      setMarket(data);
-    } catch {
-      setMarket({
-        commodity: 'Mustard (सरसों)',
-        source_name: 'AGMARKNET',
-        official_url: 'https://agmarknet.gov.in/',
-        status: 'official_link_unreachable',
-        http_status: null,
-        checked_at_utc: new Date().toISOString(),
-        prices_retrieved: false,
-        records: [],
-        message_en: t.marketUnavailableBody,
-        message_hi: COPY.hi.marketUnavailableBody,
-      });
-    } finally {
-      setMarketLoading(false);
-    }
-  }, [t.marketUnavailableBody]);
+  const loadLiveWeatherForPilot = useCallback(
+    async (locationId: string, forceRefresh = false) => {
+      if (locationId === 'churu_wmo_42170' && !forceRefresh && churuLive) {
+        setWeatherError(null);
+        return;
+      }
+      if (locationId !== 'churu_wmo_42170' && !forceRefresh && pilotWeatherCache[locationId]) {
+        setWeatherError(null);
+        return;
+      }
+
+      weatherAbortRef.current?.abort();
+      const abortCtrl = new AbortController();
+      weatherAbortRef.current = abortCtrl;
+      const reqId = ++weatherSeqRef.current;
+
+      setWeatherLoading(true);
+      setWeatherError(null);
+      try {
+        if (locationId === 'churu_wmo_42170') {
+          const path = `/api/assessment/churu/live${forceRefresh ? '?refresh=true' : ''}`;
+          const data = await fetchJsonWithTimeout<ChuruLiveBundle>(`${apiBaseUrl}${path}`, {
+            timeoutMs: 12000,
+            externalSignal: abortCtrl.signal,
+          });
+          if (reqId !== weatherSeqRef.current) return;
+          setChuruLive(data);
+        } else {
+          const data = await fetchJsonWithTimeout<PilotWeatherResponse>(
+            `${apiBaseUrl}/api/weather/pilot/${locationId}/live`,
+            { timeoutMs: 10000, externalSignal: abortCtrl.signal }
+          );
+          if (reqId !== weatherSeqRef.current) return;
+          setPilotWeatherCache((prev) => ({ ...prev, [locationId]: data }));
+        }
+      } catch {
+        if (abortCtrl.signal.aborted || reqId !== weatherSeqRef.current) return;
+        setWeatherError(t.offlineNotice);
+      } finally {
+        if (reqId === weatherSeqRef.current) {
+          setWeatherLoading(false);
+        }
+      }
+    },
+    [apiBaseUrl, churuLive, pilotWeatherCache, t.offlineNotice]
+  );
+
+  const loadMarket = useCallback(
+    async (district?: string | null) => {
+      setMarketLoading(true);
+      try {
+        const qs = district ? `?district=${encodeURIComponent(district)}` : '';
+        const data = await fetchJsonWithTimeout<MarketResponse>(
+          `${apiBaseUrl}/api/market/prices${qs}`,
+          { timeoutMs: 10000 }
+        );
+        setMarket(data);
+      } catch {
+        setMarket({
+          official_url: 'https://agmarknet.gov.in/',
+          status: 'official_link_unreachable',
+          scope: 'unavailable',
+          requested_district: district ?? null,
+          checked_at_utc: new Date().toISOString(),
+          prices_retrieved: false,
+          records: [],
+          highest_comparable: null,
+          message_en: COPY.en.marketUnavailableBody,
+          message_hi: COPY.hi.marketUnavailableBody,
+        });
+      } finally {
+        setMarketLoading(false);
+      }
+    },
+    [apiBaseUrl]
+  );
 
   useEffect(() => {
-    void probeBackend(apiBaseUrl);
-    void loadLocations(apiBaseUrl);
-    void loadAlerts(apiBaseUrl, alertFilter);
-    void loadInsights(apiBaseUrl);
-  }, [apiBaseUrl, alertFilter, loadAlerts, loadInsights, loadLocations, probeBackend]);
+    void loadLocations();
+    void loadAlerts(alertFilter);
+    void loadInsights();
+  }, [alertFilter, loadAlerts, loadInsights, loadLocations]);
 
   useEffect(() => {
-    if (selectedLocationId === 'churu_wmo_42170') {
-      void loadChuruAssessment(apiBaseUrl, homeMode, false);
-    } else {
-      assessmentAbortRef.current?.abort();
-      assessmentSeqRef.current += 1;
-      setAssessmentLoading(false);
-      setAssessmentError(null);
+    if (confirmedLocation?.kind === 'pilot') {
+      void loadLiveWeatherForPilot(confirmedLocation.locationId, false);
     }
-  }, [apiBaseUrl, homeMode, selectedLocationId, loadChuruAssessment]);
+  }, [confirmedLocation, loadLiveWeatherForPilot]);
+
+  const selectedPilotLoc =
+    confirmedLocation?.kind === 'pilot'
+      ? locations.find((l) => l.location_id === confirmedLocation.locationId) ?? null
+      : null;
 
   useEffect(() => {
-    if (activeTab === 'market' && !market) {
-      void loadMarket(apiBaseUrl);
+    if (activeTab === 'market') {
+      const targetDistrict = selectedPilotLoc?.district ?? null;
+      if (!market || market.requested_district !== targetDistrict) {
+        void loadMarket(targetDistrict);
+      }
     }
-  }, [activeTab, apiBaseUrl, loadMarket, market]);
+  }, [activeTab, loadMarket, market, selectedPilotLoc?.district]);
 
-  const handleCheckGps = () => {
-    setGpsStatus(null);
+  const handleUseMyLocation = async () => {
+    setGpsPendingSuggestion(null);
     setGpsErrorMsg(null);
-    if (!('geolocation' in navigator)) {
-      setGpsErrorMsg(
-        lang === 'hi'
-          ? 'इस डिवाइस में GPS उपलब्ध नहीं है। कृपया सूची से क्षेत्र चुनें।'
-          : 'GPS is unavailable on this device. Please select your area manually.'
-      );
+    setGpsLoading(true);
+    const fix = await acquireDeviceLocation();
+    if (!fix.ok) {
+      setGpsLoading(false);
+      switch (fix.reason) {
+        case 'permission_denied':
+          setGpsErrorMsg(t.gpsDenied);
+          break;
+        case 'gps_disabled':
+          setGpsErrorMsg(t.gpsDisabled);
+          break;
+        case 'timeout':
+          setGpsErrorMsg(t.gpsTimeout);
+          break;
+        case 'unsupported':
+          setGpsErrorMsg(t.gpsUnsupported);
+          break;
+        default:
+          setGpsErrorMsg(t.gpsUnavailable);
+      }
       return;
     }
-    setGpsLoading(true);
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        try {
-          const res = await fetchJsonWithTimeout<GpsCheckResult>(
-            `${apiBaseUrl}/api/locations/check-gps`,
-            {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                latitude: pos.coords.latitude,
-                longitude: pos.coords.longitude,
-                accuracy_m: pos.coords.accuracy,
-              }),
-              timeoutMs: 6000,
-            }
-          );
-          setGpsStatus(res);
-        } catch {
-          setGpsErrorMsg(t.offlineNotice);
-        } finally {
-          setGpsLoading(false);
+
+    try {
+      const res = await fetchJsonWithTimeout<GpsWeatherResponse>(
+        `${apiBaseUrl}/api/weather/gps-weather`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            latitude: fix.latitude,
+            longitude: fix.longitude,
+            accuracy_m: fix.accuracy_m,
+          }),
+          timeoutMs: 10000,
         }
-      },
-      (err) => {
-        setGpsLoading(false);
-        if (err.code === err.PERMISSION_DENIED) {
-          setGpsErrorMsg(
-            lang === 'hi'
-              ? 'GPS अनुमति अस्वीकृत। कृपया सूची से अपना क्षेत्र चुनें।'
-              : 'Location permission denied. Please choose your area manually.'
-          );
-        } else if (err.code === err.TIMEOUT) {
-          setGpsErrorMsg(
-            lang === 'hi'
-              ? 'GPS समय समाप्त। कृपया सूची से अपना क्षेत्र चुनें।'
-              : 'GPS timed out. Please choose your area manually.'
-          );
-        } else {
-          setGpsErrorMsg(
-            lang === 'hi'
-              ? 'GPS स्थान प्राप्त नहीं हो सका। कृपया सूची से अपना क्षेत्र चुनें।'
-              : 'Location unavailable. Please choose your area manually.'
-          );
-        }
-      },
-      { enableHighAccuracy: true, timeout: 8000, maximumAge: 0 }
+      );
+      setGpsLoading(false);
+
+      if (res.gps.status === 'SUGGEST_CHURU' && res.gps.requires_confirmation) {
+        // Never silently map to Churu — ask explicit confirmation first.
+        setGpsPendingSuggestion(res);
+      } else if (res.gps.status === 'UNSUPPORTED_AREA') {
+        // Outside Churu coverage (including outside Rajasthan): show genuine local Open-Meteo weather directly,
+        // clearly stating frost assessment is unavailable.
+        setConfirmedLocation({
+          kind: 'gps_outside',
+          areaLabel: res.area_label,
+          currentTempC: res.weather?.current_temperature_c ?? null,
+          tonightMinC: res.weather?.tonight_min_c ?? null,
+          fetchedAtUtc: res.weather?.fetched_at_utc ?? null,
+        });
+      } else {
+        setGpsErrorMsg(lang === 'hi' ? res.gps.message_hi : res.gps.message_en);
+      }
+    } catch {
+      setGpsLoading(false);
+      setGpsErrorMsg(t.offlineNotice);
+    }
+  };
+
+  const regionDisplayName = (): string => {
+    if (!confirmedLocation) {
+      return lang === 'hi' ? 'राजस्थान' : 'Rajasthan';
+    }
+    if (confirmedLocation.kind === 'gps_outside') {
+      return confirmedLocation.areaLabel;
+    }
+    return localizeLocationName(
+      confirmedLocation.locationId,
+      selectedPilotLoc?.name ?? 'Churu',
+      lang
     );
   };
 
-  const selectedLocation = locations.find((l) => l.location_id === selectedLocationId) ?? null;
-  const currentBundle =
-    selectedLocationId === 'churu_wmo_42170'
-      ? assessmentCache[`churu_wmo_42170:${homeMode}`] ?? null
-      : null;
-  const activeAssessment = currentBundle?.assessment ?? null;
-  const activeObserved = currentBundle?.observed_evidence ?? null;
-
   const buildContextualSpeech = (): string => {
-    const regionLabel = selectedLocation?.name ?? (lang === 'hi' ? 'राजस्थान क्षेत्र' : 'Rajasthan');
-
-    if (subView === 'alerts') {
+    const region = regionDisplayName();
+    if (showAlerts) {
       if (alerts.length === 0) {
-        return lang === 'hi' ? t.noLiveWarnings : t.noLiveWarnings;
+        return `${t.liveStatusDisabled}. ${t.liveStatusExplain}`;
       }
-      const top = alerts[0];
-      return lang === 'hi'
-        ? `${top.location_name}। ${top.headline}। ${top.summary}`
-        : `${top.location_name}. ${top.headline}. ${top.summary}`;
+      const first = alerts[0];
+      const msg =
+        first.data_mode === 'REPLAY'
+          ? t.historicalAlertHeadline
+          : first.data_mode === 'TEST'
+            ? t.testAlertHeadline
+            : stateHeadline(first.assessment_state, lang);
+      return `${t.liveStatusDisabled}. ${msg}`;
     }
 
     if (activeTab === 'market') {
       if (market?.prices_retrieved && market.records.length > 0) {
         const top = market.records[0];
+        const crop = localizeCropName(top.crop, lang);
+        const unit = lang === 'hi' ? t.unitQuintal : top.unit;
         return lang === 'hi'
-          ? `${regionLabel}। ${top.crop}, मंडी ${top.mandi}, भाव ${top.modal_price} ${top.unit}।`
-          : `${regionLabel}. ${top.crop} at ${top.mandi}, modal price ${top.modal_price} ${top.unit}.`;
+          ? `${region}। ${crop}, मंडी ${top.mandi}, भाव ${top.modal_price} ${unit}।`
+          : `${region}. ${crop} at ${top.mandi}, modal price ${top.modal_price} ${unit}.`;
       }
-      return lang === 'hi'
-        ? `${regionLabel}। ${t.marketCropName}। ${t.marketUnavailableBody}`
-        : `${regionLabel}. ${t.marketCropName}. ${t.marketUnavailableBody}`;
+      return `${region}. ${t.marketUnavailableBody}`;
     }
 
     if (activeTab === 'insights') {
       return lang === 'hi'
-        ? 'चूरू में 12 जनवरी 2026 को 2.0 डिग्री सेल्सियस तापमान दर्ज हुआ और ECMWF का अनुमान 2.2 डिग्री था। सभी मॉडल हमेशा सहमत नहीं होते।'
-        : 'In Churu on January 12, 2026, observed minimum temperature was 2.0 degrees Celsius and ECMWF forecast 2.2 degrees. Models can disagree, so uncertainty is shown.';
+        ? 'जनवरी और दिसंबर 2026 में चूरू स्टेशन पर 12 जनवरी को दर्ज तापमान 2.0 डिग्री और ECMWF अनुमान 2.2 डिग्री रहा।'
+        : 'In Churu validation across January and December 2026, January 12 recorded 2.0 degrees Celsius and ECMWF forecast 2.2 degrees.';
     }
 
-    // Home context
-    if (!selectedLocationId) {
-      return lang === 'hi'
-        ? `${t.initialTitle}। ${t.initialSubtitle}`
-        : `${t.initialTitle}. ${t.initialSubtitle}`;
+    if (!confirmedLocation) {
+      return `${t.initialTitle}. ${t.initialSubtitle}`;
     }
-    if (selectedLocationId !== 'churu_wmo_42170' || !activeAssessment) {
+
+    if (confirmedLocation.kind === 'gps_outside') {
+      const cur =
+        confirmedLocation.currentTempC !== null ? `${confirmedLocation.currentTempC.toFixed(1)}` : '';
       return lang === 'hi'
-        ? `${regionLabel}। ${t.unvalidatedTitle}। ${t.unvalidatedBody}`
-        : `${regionLabel}. ${t.unvalidatedTitle}. ${t.unvalidatedBody}`;
+        ? `${region}। ${cur ? `वर्तमान तापमान ${cur} डिग्री। ` : ''}${t.unsupportedAssessmentTitle}।`
+        : `${region}. ${cur ? `Current temperature ${cur} degrees. ` : ''}${t.unsupportedAssessmentTitle}.`;
     }
-    const lowTemp =
-      activeAssessment.ecmwf_full_window_min_c !== null
-        ? activeAssessment.ecmwf_full_window_min_c.toFixed(1)
-        : null;
-    const headline = stateHeadline(activeAssessment.state, lang);
-    const next = stateNextStep(activeAssessment.state, lang);
+
+    if (confirmedLocation.locationId !== 'churu_wmo_42170') {
+      const p = pilotWeatherCache[confirmedLocation.locationId];
+      return lang === 'hi'
+        ? `${region}। ${p?.tonight_min_c !== null && p?.tonight_min_c !== undefined ? `संभावित न्यूनतम ${p.tonight_min_c.toFixed(1)} डिग्री। ` : ''}${t.unsupportedAssessmentTitle}।`
+        : `${region}. ${p?.tonight_min_c !== null && p?.tonight_min_c !== undefined ? `Predicted minimum ${p.tonight_min_c.toFixed(1)} degrees. ` : ''}${t.unsupportedAssessmentTitle}.`;
+    }
+
+    if (!churuLive) {
+      return t.loadingWeather;
+    }
+    const a = churuLive.assessment;
+    const minStr =
+      a.ecmwf_full_window_min_c !== null ? a.ecmwf_full_window_min_c.toFixed(1) : null;
     return lang === 'hi'
-      ? `${activeAssessment.station_name}। ${
-          lowTemp ? `न्यूनतम तापमान अनुमान ${lowTemp} डिग्री सेल्सियस। ` : ''
-        }${headline}। ${next}`
-      : `${activeAssessment.station_name}. ${
-          lowTemp ? `Predicted overnight low ${lowTemp} degrees Celsius. ` : ''
-        }${headline}. ${next}`;
+      ? `${region}। ${minStr ? `आज रात का न्यूनतम ${minStr} डिग्री। ` : ''}${stateHeadline(a.state, lang)}। ${stateNextStep(a.state, lang)}`
+      : `${region}. ${minStr ? `Tonight minimum ${minStr} degrees Celsius. ` : ''}${stateHeadline(a.state, lang)}. ${stateNextStep(a.state, lang)}`;
   };
 
   const handleListen = async () => {
@@ -467,42 +502,28 @@ export default function App() {
     }
   };
 
-  const handleCreateTestAlert = async () => {
+  const handleLoadJan12Alert = async () => {
     setAlertsNotice(null);
     try {
-      const outcome = await fetchJsonWithTimeout<{ created: boolean }>(
-        `${apiBaseUrl}/api/alerts/test-fixture`,
-        { method: 'POST', timeoutMs: 6000 }
-      );
-      setAlertsNotice(
-        outcome.created
-          ? 'Saved labelled non-actionable test entry.'
-          : 'Test entry already exists in inbox.'
-      );
-      await loadAlerts(apiBaseUrl, alertFilter);
+      const res = await fetchJsonWithTimeout<{
+        alert_outcome?: { created: boolean; deduplicated: boolean; alert: InAppAlert | null };
+      }>(`${apiBaseUrl}/api/assessment/churu/historical-demo`, { timeoutMs: 8000 });
+      if (res.alert_outcome?.alert) {
+        await loadAlerts(alertFilter);
+      }
     } catch {
       setAlertsNotice(t.offlineNotice);
     }
   };
 
-  const handleLoadHistoricalAlert = async () => {
+  const handleCreateTestAlert = async () => {
     setAlertsNotice(null);
     try {
-      const bundle = await fetchJsonWithTimeout<AssessmentBundle>(
-        `${apiBaseUrl}/api/assessment/churu/historical-demo`,
-        { timeoutMs: 8000 }
-      );
-      setAssessmentCache((prev) => ({ ...prev, 'churu_wmo_42170:REPLAY': bundle }));
-      if (bundle.alert_outcome?.alert) {
-        setAlertsNotice(
-          bundle.alert_outcome.created
-            ? 'Confirmed: Jan 12 historical entry saved in inbox.'
-            : 'Confirmed: Jan 12 historical entry already in inbox.'
-        );
-        await loadAlerts(apiBaseUrl, alertFilter);
-      } else {
-        setAlertsNotice(bundle.alert_outcome?.rejection_reason ?? 'Historical entry not created.');
-      }
+      await fetchJsonWithTimeout(`${apiBaseUrl}/api/alerts/test-fixture`, {
+        method: 'POST',
+        timeoutMs: 6000,
+      });
+      await loadAlerts(alertFilter);
     } catch {
       setAlertsNotice(t.offlineNotice);
     }
@@ -516,29 +537,13 @@ export default function App() {
         body: JSON.stringify({ is_read: !alert.is_read }),
         timeoutMs: 6000,
       });
-      await loadAlerts(apiBaseUrl, alertFilter);
+      await loadAlerts(alertFilter);
     } catch {
       setAlertsNotice(t.offlineNotice);
     }
   };
 
-  const handleSaveApiUrl = (event: React.FormEvent) => {
-    event.preventDefault();
-    const saved = setApiBaseUrl(draftUrl);
-    setApiBaseUrlState(saved);
-    setDraftUrl(saved);
-    setAssessmentCache({});
-  };
-
-  const handleResetApiUrl = () => {
-    const reset = setApiBaseUrl('');
-    setApiBaseUrlState(reset);
-    setDraftUrl(reset);
-    setAssessmentCache({});
-  };
-
   const unreadCount = alerts.filter((a) => !a.is_read).length;
-  const liveAlerts = alerts.filter((a) => a.data_mode === 'LIVE');
   const nonLiveAlerts = alerts.filter((a) => a.data_mode !== 'LIVE');
 
   return (
@@ -576,11 +581,11 @@ export default function App() {
 
           <button
             type="button"
-            className={`icon-circle-btn ${subView === 'alerts' ? 'active' : ''}`}
+            className={`icon-circle-btn ${showAlerts ? 'active' : ''}`}
             aria-label={t.alertsLabel}
             onClick={() => {
-              setSubView((v) => (v === 'alerts' ? 'none' : 'alerts'));
-              void loadAlerts(apiBaseUrl, alertFilter);
+              setShowAlerts((v) => !v);
+              void loadAlerts(alertFilter);
             }}
           >
             <svg viewBox="0 0 24 24" className="header-icon" aria-hidden="true">
@@ -590,20 +595,6 @@ export default function App() {
               />
             </svg>
             {unreadCount > 0 && <span className="bell-badge">{unreadCount}</span>}
-          </button>
-
-          <button
-            type="button"
-            className={`icon-circle-btn ${subView === 'settings' ? 'active' : ''}`}
-            aria-label={t.settingsLabel}
-            onClick={() => setSubView((v) => (v === 'settings' ? 'none' : 'settings'))}
-          >
-            <svg viewBox="0 0 24 24" className="header-icon" aria-hidden="true">
-              <path
-                d="M19.14 12.94a7.43 7.43 0 0 0 .05-.94c0-.32-.02-.64-.07-.94l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.6-.22l-2.39.96a7.1 7.1 0 0 0-1.62-.94l-.36-2.54a.48.48 0 0 0-.48-.41h-3.84a.48.48 0 0 0-.48.41l-.36 2.54c-.59.24-1.13.56-1.62.94l-2.39-.96a.5.5 0 0 0-.6.22L2.68 8.84a.5.5 0 0 0 .12.64l2.03 1.58c-.05.3-.08.62-.08.94s.03.64.08.94L2.8 14.52a.5.5 0 0 0-.12.64l1.92 3.32a.5.5 0 0 0 .6.22l2.39-.96c.49.38 1.03.7 1.62.94l.36 2.54c.05.24.25.41.48.41h3.84c.23 0 .43-.17.48-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96a.5.5 0 0 0 .6-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.01-1.58zM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2z"
-                fill="currentColor"
-              />
-            </svg>
           </button>
         </div>
       </header>
@@ -615,39 +606,63 @@ export default function App() {
           </div>
         )}
 
-        {subView === 'alerts' && (
+        {showAlerts ? (
+          /* Screen 5 — Alerts */
           <section className="screen-stack" aria-labelledby="alerts-heading">
             <div className="row-between">
               <h1 id="alerts-heading" className="page-title">
-                {t.alertsTitle} ({unreadCount})
+                {t.alertsTitle}
               </h1>
               <button
                 type="button"
                 className="btn-ghost"
-                onClick={() => setSubView('none')}
+                onClick={() => setShowAlerts(false)}
               >
                 {t.backBtn}
               </button>
             </div>
 
-            <div className="soft-card stack">
-              <div className="card-kicker">{t.currentWarningsHeading}</div>
-              {liveAlerts.length === 0 ? (
-                <p className="muted small">{t.noLiveWarnings}</p>
-              ) : (
-                liveAlerts.map((a) => (
-                  <div key={a.alert_id} className="alert-entry">
-                    <strong>{a.headline}</strong>
-                    <span className="small muted">{a.night_window_ist}</span>
-                  </div>
-                ))
-              )}
+            {/* Large central status card with bell icon + Listen button */}
+            <div className="alert-status-hero">
+              <div className="alert-bell-circle" aria-hidden="true">
+                <svg viewBox="0 0 24 24" className="alert-hero-icon">
+                  <path
+                    d="M12 22c1.1 0 2-.9 2-2h-4c0 1.1.9 2 2 2zm6-6v-5c0-3.07-1.63-5.64-4.5-6.32V4a1.5 1.5 0 0 0-3 0v.68C7.64 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2z"
+                    fill="currentColor"
+                  />
+                </svg>
+              </div>
+              <h2 className="alert-hero-title">{t.liveStatusDisabled}</h2>
+              <p className="muted small" style={{ textAlign: 'center' }}>
+                {t.liveStatusExplain}
+              </p>
+              <div className="alert-meta-grid">
+                <div>
+                  <span className="small muted">{t.selectedLocationLabel}: </span>
+                  <strong className="small">
+                    {confirmedLocation ? regionDisplayName() : t.noLocationSelected}
+                  </strong>
+                </div>
+                <div>
+                  <span className="small muted">{t.lastCheckedLabel}: </span>
+                  <strong className="small">{formatTimeShort(alertsLastCheckedUtc)}</strong>
+                </div>
+                <div className="small muted">
+                  {churuLive ? t.freshnessAvailable : t.freshnessUnavailable}
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => void handleListen()}
+              >
+                {isSpeaking ? t.stopAudio : t.listen}
+              </button>
             </div>
 
+            {/* Compact past-night / historical / test list */}
             <div className="soft-card stack">
-              <div className="row-between">
-                <div className="card-kicker">{t.historicalTestHeading}</div>
-              </div>
+              <div className="card-kicker">{t.pastNightAlertsHeading}</div>
               <div className="chip-row">
                 {(['ALL', 'REPLAY', 'TEST'] as AlertModeFilter[]).map((mode) => (
                   <button
@@ -656,21 +671,25 @@ export default function App() {
                     className={`chip-btn ${alertFilter === mode ? 'active' : ''}`}
                     onClick={() => setAlertFilter(mode)}
                   >
-                    {mode === 'REPLAY' ? t.historicalExample : mode}
+                    {mode === 'ALL'
+                      ? t.allFilter
+                      : mode === 'REPLAY'
+                        ? t.historicalFilter
+                        : t.testFilter}
                   </button>
                 ))}
               </div>
               <div className="btn-row">
                 <button
                   type="button"
-                  className="btn-secondary"
-                  onClick={() => void handleLoadHistoricalAlert()}
+                  className="btn-secondary compact-btn"
+                  onClick={() => void handleLoadJan12Alert()}
                 >
                   {t.loadJan12Alert}
                 </button>
                 <button
                   type="button"
-                  className="btn-secondary"
+                  className="btn-secondary compact-btn"
                   onClick={() => void handleCreateTestAlert()}
                 >
                   {t.createTestAlert}
@@ -681,450 +700,452 @@ export default function App() {
                 <p className="muted small">{t.noReplayAlerts}</p>
               ) : (
                 <ul className="alert-list">
-                  {nonLiveAlerts.map((alert) => (
-                    <li
-                      key={alert.alert_id}
-                      className={`alert-entry ${alert.is_read ? 'read' : ''}`}
-                    >
-                      <div className="badge-row">
-                        <span className="pill-mustard">{alert.data_mode}</span>
-                        <span className="pill-neutral">NON-ACTIONABLE</span>
-                      </div>
-                      <p className="alert-title">{alert.headline}</p>
-                      <p className="small muted">
-                        {alert.location_name} · {alert.night_window_ist}
-                      </p>
-                      <p className="small">{alert.summary}</p>
-                      <button
-                        type="button"
-                        className="btn-ghost align-start"
-                        onClick={() => void handleToggleRead(alert)}
+                  {nonLiveAlerts.map((alert) => {
+                    const badge =
+                      alert.data_mode === 'REPLAY'
+                        ? t.badgeHistorical
+                        : alert.data_mode === 'TEST'
+                          ? t.badgeTest
+                          : t.badgeLive;
+                    const headline =
+                      alert.data_mode === 'REPLAY'
+                        ? t.historicalAlertHeadline
+                        : alert.data_mode === 'TEST'
+                          ? t.testAlertHeadline
+                          : stateHeadline(alert.assessment_state, lang);
+                    const locLabel = localizeLocationName(
+                      alert.location_id,
+                      alert.location_name,
+                      lang
+                    );
+                    return (
+                      <li
+                        key={alert.alert_id}
+                        className={`alert-entry ${alert.is_read ? 'read' : ''}`}
                       >
-                        {alert.is_read ? t.markUnread : t.markRead}
-                      </button>
-                    </li>
-                  ))}
+                        <div className="badge-row">
+                          <span className="pill-mustard">{badge}</span>
+                        </div>
+                        <p className="alert-title">{headline}</p>
+                        <p className="small muted">
+                          {locLabel} · {alert.night_window_ist}
+                        </p>
+                        <button
+                          type="button"
+                          className="btn-ghost align-start"
+                          onClick={() => void handleToggleRead(alert)}
+                        >
+                          {alert.is_read ? t.markUnread : t.markRead}
+                        </button>
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
             </div>
           </section>
-        )}
-
-        {subView === 'settings' && (
-          <section className="screen-stack" aria-labelledby="settings-heading">
-            <div className="row-between">
-              <h1 id="settings-heading" className="page-title">
-                {t.settingsTitle}
-              </h1>
-              <button
-                type="button"
-                className="btn-ghost"
-                onClick={() => setSubView('none')}
-              >
-                {t.backBtn}
-              </button>
-            </div>
-            <div className="soft-card stack">
-              <p className="small muted">
-                Status: <strong>{connectionStatus}</strong>
-              </p>
-              <form onSubmit={handleSaveApiUrl} className="url-form">
-                <label htmlFor="api-base-url">{t.serviceUrlLabel}</label>
-                <input
-                  id="api-base-url"
-                  type="url"
-                  value={draftUrl}
-                  onChange={(e) => setDraftUrl(e.target.value)}
-                  placeholder={getDefaultApiBaseUrl()}
-                  required
-                />
-                <div className="btn-row">
-                  <button type="submit" className="btn-primary">
-                    {t.saveTestBtn}
-                  </button>
-                  <button type="button" className="btn-secondary" onClick={handleResetApiUrl}>
-                    {t.resetBtn}
-                  </button>
-                </div>
-              </form>
-              <p className="small muted">Active URL: {apiBaseUrl}</p>
-            </div>
-          </section>
-        )}
-
-        {subView === 'none' && activeTab === 'home' && (
+        ) : (
           <>
-            {!selectedLocationId ? (
-              /* Screen 1 — Initial Home (no auto-assigned Churu) */
-              <section className="screen-stack" aria-labelledby="initial-title">
-                <div className="initial-hero-card">
-                  <LocationHeroIllustration />
-                  <h1 id="initial-title" className="hero-title">
-                    {t.initialTitle}
-                  </h1>
-                  <p className="muted">{t.initialSubtitle}</p>
+            {activeTab === 'home' && (
+              <>
+                {!confirmedLocation ? (
+                  /* Screen 1 — Initial Home (NO historical card, NO Churu auto-assign) */
+                  <section className="screen-stack" aria-labelledby="initial-title">
+                    <div className="initial-hero-card">
+                      <LocationHeroIllustration />
+                      <h1 id="initial-title" className="hero-title">
+                        {t.initialTitle}
+                      </h1>
+                      <p className="muted">{t.initialSubtitle}</p>
 
-                  <button
-                    type="button"
-                    className="btn-primary btn-large"
-                    onClick={handleCheckGps}
-                    disabled={gpsLoading}
-                  >
-                    {gpsLoading ? t.checkingGps : t.useMyLocation}
-                  </button>
+                      <button
+                        type="button"
+                        className="btn-primary btn-large"
+                        onClick={() => void handleUseMyLocation()}
+                        disabled={gpsLoading}
+                      >
+                        {gpsLoading ? t.checkingGps : t.useMyLocation}
+                      </button>
 
-                  {gpsErrorMsg && <div className="note-box small">{gpsErrorMsg}</div>}
-                  {gpsStatus && (
-                    <div className="note-box stack">
-                      <p className="small" style={{ margin: 0 }}>
-                        {lang === 'hi' ? gpsStatus.message_hi : gpsStatus.message_en}
-                      </p>
-                      <p className="small muted" style={{ margin: 0 }}>
-                        {gpsStatus.disclosure}
-                      </p>
-                      {gpsStatus.status === 'SUGGEST_CHURU' && gpsStatus.requires_confirmation && (
-                        <div className="btn-row">
-                          <button
-                            type="button"
-                            className="btn-primary"
-                            onClick={() => {
-                              setHomeMode('LIVE');
-                              setSelectedLocationId('churu_wmo_42170');
-                              setGpsStatus(null);
-                            }}
-                          >
-                            {t.confirmChuruBtn}
-                          </button>
-                          <button
-                            type="button"
-                            className="btn-secondary"
-                            onClick={() => setGpsStatus(null)}
-                          >
-                            {t.chooseManuallyBtn}
-                          </button>
+                      {gpsErrorMsg && <div className="note-box small">{gpsErrorMsg}</div>}
+                      {gpsPendingSuggestion && (
+                        <div className="note-box stack">
+                          <p className="small" style={{ margin: 0 }}>
+                            {lang === 'hi'
+                              ? gpsPendingSuggestion.gps.message_hi
+                              : gpsPendingSuggestion.gps.message_en}
+                          </p>
+                          <div className="btn-row">
+                            <button
+                              type="button"
+                              className="btn-primary"
+                              onClick={() => {
+                                setConfirmedLocation({
+                                  kind: 'pilot',
+                                  locationId: 'churu_wmo_42170',
+                                });
+                                setGpsPendingSuggestion(null);
+                              }}
+                            >
+                              {t.confirmChuruBtn}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-secondary"
+                              onClick={() => setGpsPendingSuggestion(null)}
+                            >
+                              {t.chooseManuallyBtn}
+                            </button>
+                          </div>
                         </div>
                       )}
-                    </div>
-                  )}
 
-                  <div className="manual-picker">
-                    <label htmlFor="manual-location-select" className="field-label">
-                      {t.manualSelectLabel}
-                    </label>
-                    <select
-                      id="manual-location-select"
-                      className="select-input"
-                      value=""
-                      onChange={(e) => {
-                        if (e.target.value) {
-                          setHomeMode('LIVE');
-                          setSelectedLocationId(e.target.value);
-                          setGpsStatus(null);
-                          setGpsErrorMsg(null);
-                        }
-                      }}
-                    >
-                      <option value="">{t.manualPlaceholder}</option>
-                      {locations.length === 0 ? (
-                        <option value="churu_wmo_42170">Churu (Churu)</option>
-                      ) : (
-                        locations.map((loc) => (
-                          <option key={loc.location_id} value={loc.location_id}>
-                            {loc.name} ({loc.district})
-                          </option>
-                        ))
-                      )}
-                    </select>
-                  </div>
-                </div>
-
-                {/* Separate, clearly labelled historical demo option */}
-                <div className="demo-entry-card">
-                  <div className="card-kicker">{t.historicalEntryTitle}</div>
-                  <p className="small muted" style={{ margin: 0 }}>
-                    {t.historicalEntryDesc}
-                  </p>
-                  <button
-                    type="button"
-                    className="btn-secondary"
-                    onClick={() => {
-                      setHomeMode('REPLAY');
-                      setSelectedLocationId('churu_wmo_42170');
-                      setGpsStatus(null);
-                      setGpsErrorMsg(null);
-                    }}
-                  >
-                    {t.openHistoricalDemo}
-                  </button>
-                </div>
-              </section>
-            ) : (
-              /* Screen 2 — Location Confirmed */
-              <section className="screen-stack" aria-labelledby="region-heading">
-                <div className="region-header">
-                  <div>
-                    <h1 id="region-heading" className="region-title">
-                      {selectedLocation?.name ?? 'Churu'}
-                    </h1>
-                    <p className="small muted" style={{ margin: 0 }}>
-                      {selectedLocation?.district ?? 'Churu'}, Rajasthan
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    className="btn-ghost"
-                    onClick={() => {
-                      setSelectedLocationId(null);
-                      setGpsStatus(null);
-                    }}
-                  >
-                    {t.changeLocation}
-                  </button>
-                </div>
-
-                {selectedLocationId !== 'churu_wmo_42170' ? (
-                  <div className="soft-card stack">
-                    <h2 className="page-title">{t.unvalidatedTitle}</h2>
-                    <p className="muted">{selectedLocation?.coverage_note ?? t.unvalidatedBody}</p>
-                    <p className="small">{t.unvalidatedBody}</p>
-                    <StationMapCard
-                      selectedName={selectedLocation?.name ?? 'Selected area'}
-                      latitude={selectedLocation?.latitude ?? 27.5}
-                      longitude={selectedLocation?.longitude ?? 75.0}
-                      isHistoricalDemo={false}
-                    />
-                  </div>
-                ) : (
-                  <>
-                    <div className="row-between">
-                      <div className="chip-row" role="group" aria-label="Forecast mode">
-                        <button
-                          type="button"
-                          className={`chip-btn ${homeMode === 'LIVE' ? 'active' : ''}`}
-                          onClick={() => setHomeMode('LIVE')}
+                      <div className="manual-picker">
+                        <label htmlFor="manual-location-select" className="field-label">
+                          {t.manualSelectLabel}
+                        </label>
+                        <select
+                          id="manual-location-select"
+                          className="select-input"
+                          value=""
+                          onChange={(e) => {
+                            if (e.target.value) {
+                              setConfirmedLocation({ kind: 'pilot', locationId: e.target.value });
+                              setGpsPendingSuggestion(null);
+                              setGpsErrorMsg(null);
+                            }
+                          }}
                         >
-                          {t.liveTonight}
-                        </button>
-                        <button
-                          type="button"
-                          className={`chip-btn ${homeMode === 'REPLAY' ? 'active' : ''}`}
-                          onClick={() => setHomeMode('REPLAY')}
-                        >
-                          {t.historicalExample}
-                        </button>
+                          <option value="">{t.manualPlaceholder}</option>
+                          {locations.length === 0 ? (
+                            <option value="churu_wmo_42170">
+                              {localizeLocationName('churu_wmo_42170', 'Churu', lang)}
+                            </option>
+                          ) : (
+                            locations.map((loc) => (
+                              <option key={loc.location_id} value={loc.location_id}>
+                                {localizeLocationName(loc.location_id, loc.name, lang)} (
+                                {localizeDistrictName(loc.location_id, loc.district, lang)})
+                              </option>
+                            ))
+                          )}
+                        </select>
                       </div>
-                      {homeMode === 'LIVE' && (
-                        <button
-                          type="button"
-                          className="btn-ghost"
-                          onClick={() => void loadChuruAssessment(apiBaseUrl, 'LIVE', true)}
-                          disabled={assessmentLoading}
-                        >
-                          {t.refreshForecast}
-                        </button>
-                      )}
+                    </div>
+                  </section>
+                ) : (
+                  /* Screen 2 — Location Confirmed (Live weather only, clean farmer UI) */
+                  <section className="screen-stack" aria-labelledby="region-heading">
+                    <div className="region-header">
+                      <div>
+                        <h1 id="region-heading" className="region-title">
+                          {regionDisplayName()}
+                        </h1>
+                        {confirmedLocation.kind === 'pilot' && selectedPilotLoc && (
+                          <p className="small muted" style={{ margin: 0 }}>
+                            {localizeDistrictName(
+                              selectedPilotLoc.location_id,
+                              selectedPilotLoc.district,
+                              lang
+                            )}
+                          </p>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        className="btn-ghost"
+                        onClick={() => {
+                          setConfirmedLocation(null);
+                          setGpsPendingSuggestion(null);
+                          setWeatherError(null);
+                        }}
+                      >
+                        {t.changeLocation}
+                      </button>
                     </div>
 
-                    {homeMode === 'REPLAY' && (
-                      <div className="pill-banner">{t.historicalBanner}</div>
-                    )}
-
-                    {assessmentLoading && <p className="muted">{t.loadingWeather}</p>}
-                    {assessmentError && (
-                      <div className="note-box">{t.offlineNotice}</div>
-                    )}
-
-                    {activeAssessment && !assessmentLoading && (
+                    {confirmedLocation.kind === 'gps_outside' ? (
                       <div className="stack">
-                        <div
-                          className={`assessment-hero ${
-                            activeAssessment.state === 'INCOMPLETE_OR_STALE_FORECAST'
-                              ? 'tone-warn'
-                              : activeAssessment.cold_signal.includes('COLD')
-                                ? 'tone-cold'
-                                : 'tone-safe'
-                          }`}
-                        >
+                        <div className="assessment-hero tone-warn">
                           <div className="temp-display-row">
                             <span className="temp-giant">
-                              {activeAssessment.ecmwf_full_window_min_c !== null
-                                ? `${activeAssessment.ecmwf_full_window_min_c.toFixed(1)}°C`
-                                : '--°C'}
+                              {confirmedLocation.currentTempC !== null
+                                ? `${confirmedLocation.currentTempC.toFixed(1)}°C`
+                                : confirmedLocation.tonightMinC !== null
+                                  ? `${confirmedLocation.tonightMinC.toFixed(1)}°C`
+                                  : '--°C'}
                             </span>
                             <div className="temp-caption">
                               <span>
-                                {activeAssessment.data_mode === 'REPLAY'
-                                  ? t.historicalNightLabel
-                                  : t.liveNightLabel}
+                                {confirmedLocation.currentTempC !== null
+                                  ? t.currentTempLabel
+                                  : t.tonightMinLabel}
                               </span>
-                              {activeObserved?.ghcnh_sampled_min_c !== null &&
-                                activeObserved?.ghcnh_sampled_min_c !== undefined && (
+                              {confirmedLocation.tonightMinC !== null &&
+                                confirmedLocation.currentTempC !== null && (
                                   <span>
-                                    {t.observedMinLabel}:{' '}
-                                    {activeObserved.ghcnh_sampled_min_c.toFixed(1)}°C
+                                    {t.tonightMinLabel}:{' '}
+                                    {confirmedLocation.tonightMinC.toFixed(1)}°C
                                   </span>
                                 )}
                             </div>
                           </div>
-
-                          <h2 className="assessment-headline">
-                            {stateHeadline(activeAssessment.state, lang)}
-                          </h2>
+                          <h2 className="assessment-headline">{t.unsupportedAssessmentTitle}</h2>
                           <p className="small" style={{ margin: 0 }}>
-                            {stateSummaryNote(activeAssessment.state, lang)}
+                            {t.unsupportedAssessmentBody}
                           </p>
                           <p className="small muted" style={{ margin: 0 }}>
-                            {t.lastUpdated}: {formatTimeShort(activeAssessment.fetched_at_utc)}
+                            {t.lastUpdated}: {formatTimeShort(confirmedLocation.fetchedAtUtc)}
                           </p>
                         </div>
-
-                        <div className="next-step-card">
-                          <div className="card-kicker">{t.nextStepTitle}</div>
-                          <p className="small" style={{ margin: 0 }}>
-                            {stateNextStep(activeAssessment.state, lang)}
-                          </p>
-                        </div>
-
-                        <details className="details-box">
-                          <summary>{t.forecastDetails}</summary>
-                          <div className="stack" style={{ marginTop: 8 }}>
-                            <p className="small muted" style={{ margin: 0 }}>
-                              Full window (6 PM–8 AM IST): ECMWF{' '}
-                              {activeAssessment.ecmwf_full_window_min_c?.toFixed(1) ?? '--'}°C ·
-                              7-model median{' '}
-                              {activeAssessment.ensemble_median_full_window_min_c?.toFixed(1) ??
-                                '--'}
-                              °C
+                        <LocationHeroIllustration />
+                      </div>
+                    ) : confirmedLocation.locationId !== 'churu_wmo_42170' ? (
+                      <div className="stack">
+                        {weatherLoading && <p className="muted">{t.loadingWeather}</p>}
+                        {weatherError && <div className="note-box">{weatherError}</div>}
+                        {!weatherLoading && !weatherError && (
+                          <div className="assessment-hero tone-warn">
+                            <div className="temp-display-row">
+                              <span className="temp-giant">
+                                {pilotWeatherCache[confirmedLocation.locationId]
+                                  ?.current_temperature_c !== null &&
+                                pilotWeatherCache[confirmedLocation.locationId]
+                                  ?.current_temperature_c !== undefined
+                                  ? `${pilotWeatherCache[confirmedLocation.locationId].current_temperature_c?.toFixed(1)}°C`
+                                  : pilotWeatherCache[confirmedLocation.locationId]?.tonight_min_c !==
+                                      undefined
+                                    ? `${pilotWeatherCache[confirmedLocation.locationId]?.tonight_min_c?.toFixed(1) ?? '--'}°C`
+                                    : '--°C'}
+                              </span>
+                              <div className="temp-caption">
+                                <span>{t.currentTempLabel}</span>
+                                {pilotWeatherCache[confirmedLocation.locationId]?.tonight_min_c !==
+                                  null &&
+                                  pilotWeatherCache[confirmedLocation.locationId]?.tonight_min_c !==
+                                    undefined && (
+                                    <span>
+                                      {t.tonightMinLabel}:{' '}
+                                      {pilotWeatherCache[
+                                        confirmedLocation.locationId
+                                      ].tonight_min_c?.toFixed(1)}
+                                      °C
+                                    </span>
+                                  )}
+                              </div>
+                            </div>
+                            <h2 className="assessment-headline">{t.unsupportedAssessmentTitle}</h2>
+                            <p className="small" style={{ margin: 0 }}>
+                              {t.pilotOutsideBanner}
                             </p>
                             <p className="small muted" style={{ margin: 0 }}>
-                              4-timestamp sampled min (15Z,18Z,21Z,00Z): ECMWF{' '}
-                              {activeAssessment.ecmwf_sampled_4hr_min_c?.toFixed(1) ?? '--'}°C ·
-                              7-model median{' '}
-                              {activeAssessment.ensemble_median_sampled_4hr_min_c?.toFixed(1) ??
-                                '--'}
-                              °C
-                            </p>
-                            {activeAssessment.model_summaries.length > 0 && (
-                              <table className="compact-table">
-                                <thead>
-                                  <tr>
-                                    <th>Model</th>
-                                    <th>Overnight min</th>
-                                  </tr>
-                                </thead>
-                                <tbody>
-                                  {activeAssessment.model_summaries.map((m) => (
-                                    <tr key={m.model_id}>
-                                      <td>{m.display_name}</td>
-                                      <td>{m.full_window_min_c.toFixed(1)}°C</td>
-                                    </tr>
-                                  ))}
-                                </tbody>
-                              </table>
-                            )}
-                            <p className="small muted" style={{ margin: 0 }}>
-                              {activeAssessment.disclosure}
+                              {t.lastUpdated}:{' '}
+                              {formatTimeShort(
+                                pilotWeatherCache[confirmedLocation.locationId]?.fetched_at_utc ??
+                                  null
+                              )}
                             </p>
                           </div>
-                        </details>
-
+                        )}
                         <StationMapCard
-                          selectedName={selectedLocation?.name ?? 'Churu'}
-                          latitude={selectedLocation?.latitude ?? 28.25}
-                          longitude={selectedLocation?.longitude ?? 74.92}
-                          isHistoricalDemo={homeMode === 'REPLAY'}
+                          selectedName={regionDisplayName()}
+                          latitude={selectedPilotLoc?.latitude ?? 27.5}
+                          longitude={selectedPilotLoc?.longitude ?? 75.0}
+                          mapLabel={t.mapIllustrativeLabel}
+                          mapCaption={t.mapCaption}
                         />
                       </div>
+                    ) : (
+                      /* Churu verified live weather + cold assessment */
+                      <div className="stack">
+                        {weatherLoading && <p className="muted">{t.loadingWeather}</p>}
+                        {weatherError && <div className="note-box">{weatherError}</div>}
+
+                        {churuLive && !weatherLoading && (
+                          <div className="stack">
+                            <div
+                              className={`assessment-hero ${
+                                churuLive.assessment.state === 'INCOMPLETE_OR_STALE_FORECAST'
+                                  ? 'tone-warn'
+                                  : churuLive.assessment.cold_signal.includes('COLD')
+                                    ? 'tone-cold'
+                                    : 'tone-safe'
+                              }`}
+                            >
+                              <div className="temp-display-row">
+                                <span className="temp-giant">
+                                  {churuLive.current_temperature_c !== null
+                                    ? `${churuLive.current_temperature_c.toFixed(1)}°C`
+                                    : churuLive.assessment.ecmwf_full_window_min_c !== null
+                                      ? `${churuLive.assessment.ecmwf_full_window_min_c.toFixed(1)}°C`
+                                      : '--°C'}
+                                </span>
+                                <div className="temp-caption">
+                                  <span>
+                                    {churuLive.current_temperature_c !== null
+                                      ? t.currentTempLabel
+                                      : t.tonightMinLabel}
+                                  </span>
+                                  {churuLive.current_temperature_c !== null &&
+                                    churuLive.assessment.ecmwf_full_window_min_c !== null && (
+                                      <span>
+                                        {t.tonightMinLabel}:{' '}
+                                        {churuLive.assessment.ecmwf_full_window_min_c.toFixed(1)}°C
+                                      </span>
+                                    )}
+                                </div>
+                              </div>
+
+                              {churuLive.assessment.models_cross_threshold && (
+                                <span className="pill-mustard align-start">
+                                  {t.uncertaintyBadge}
+                                </span>
+                              )}
+
+                              <h2 className="assessment-headline">
+                                {stateHeadline(churuLive.assessment.state, lang)}
+                              </h2>
+                              <p className="small" style={{ margin: 0 }}>
+                                {stateSummaryNote(churuLive.assessment.state, lang)}
+                              </p>
+                              <p className="small muted" style={{ margin: 0 }}>
+                                {t.lastUpdated}:{' '}
+                                {formatTimeShort(churuLive.assessment.fetched_at_utc)}
+                              </p>
+                            </div>
+
+                            <div className="next-step-card">
+                              <div className="card-kicker">{t.nextStepTitle}</div>
+                              <p className="small" style={{ margin: 0 }}>
+                                {stateNextStep(churuLive.assessment.state, lang)}
+                              </p>
+                            </div>
+
+                            <StationMapCard
+                              selectedName={regionDisplayName()}
+                              latitude={selectedPilotLoc?.latitude ?? 28.25}
+                              longitude={selectedPilotLoc?.longitude ?? 74.92}
+                              mapLabel={t.mapIllustrativeLabel}
+                              mapCaption={t.mapCaption}
+                            />
+                          </div>
+                        )}
+                      </div>
                     )}
-                  </>
+                  </section>
+                )}
+              </>
+            )}
+
+            {activeTab === 'insights' && (
+              <ResearchView lang={lang} insights={insights} />
+            )}
+
+            {activeTab === 'market' && (
+              <section className="screen-stack" aria-labelledby="market-heading">
+                <div>
+                  <div className="eyebrow">
+                    {regionDisplayName()} · {t.navMarket}
+                  </div>
+                  <h1 id="market-heading" className="page-title">
+                    {t.marketTitle}
+                  </h1>
+                </div>
+
+                {marketLoading && <p className="muted">{t.loadingWeather}</p>}
+
+                {market && !marketLoading && (
+                  <div className="stack">
+                    {market.prices_retrieved && market.records.length > 0 ? (
+                      <>
+                        <div className="pill-banner">
+                          {market.scope === 'district' && market.requested_district
+                            ? t.marketScopeDistrict(market.requested_district)
+                            : t.marketScopeRajasthan}
+                        </div>
+
+                        {market.highest_comparable && (
+                          <div className="note-box small">
+                            {t.marketComparableNote(
+                              localizeCropName(market.highest_comparable.crop, lang),
+                              market.highest_comparable.variety,
+                              market.highest_comparable.grade,
+                              market.highest_comparable.reported_date,
+                              market.highest_comparable.mandi,
+                              market.highest_comparable.modal_price,
+                              lang === 'hi' ? t.unitQuintal : market.highest_comparable.unit,
+                              market.highest_comparable.compared_markets_count
+                            )}
+                          </div>
+                        )}
+
+                        {market.records.slice(0, 10).map((rec, i) => (
+                          <div
+                            key={`${rec.crop}-${rec.mandi}-${rec.reported_date}-${i}`}
+                            className="soft-card"
+                          >
+                            <div className="market-card-top">
+                              <MustardCropIllustration />
+                              <div>
+                                <div className="market-crop">
+                                  {localizeCropName(rec.crop, lang)}
+                                </div>
+                                <div className="small muted">{rec.mandi}</div>
+                              </div>
+                              <div className="market-price">
+                                {rec.modal_price} {lang === 'hi' ? t.unitQuintal : rec.unit}
+                              </div>
+                            </div>
+                            {rec.is_highest_comparable && (
+                              <span className="pill-neutral align-start">
+                                {t.marketHighestBadge}
+                              </span>
+                            )}
+                            <div className="small muted">
+                              {rec.reported_date} · {rec.source}
+                            </div>
+                          </div>
+                        ))}
+                      </>
+                    ) : (
+                      <div className="soft-card stack">
+                        <div className="market-card-top">
+                          <MustardCropIllustration />
+                          <div>
+                            <div className="market-crop">{t.marketCropDefault}</div>
+                            <div className="small muted">{regionDisplayName()}</div>
+                          </div>
+                        </div>
+                        <p className="empty-state-title">{t.marketUnavailableTitle}</p>
+                        <p className="muted small">
+                          {lang === 'hi' ? market.message_hi : market.message_en}
+                        </p>
+                      </div>
+                    )}
+
+                    <a
+                      href={market.official_url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="btn-primary link-btn"
+                    >
+                      {t.viewMorePrices}
+                    </a>
+                  </div>
                 )}
               </section>
             )}
           </>
         )}
-
-        {subView === 'none' && activeTab === 'insights' && (
-          <ResearchView
-            lang={lang}
-            selectedRegionName={selectedLocation?.name ?? 'Churu, Rajasthan'}
-            insights={insights}
-          />
-        )}
-
-        {subView === 'none' && activeTab === 'market' && (
-          <section className="screen-stack" aria-labelledby="market-heading">
-            <div>
-              <div className="eyebrow">
-                {selectedLocation?.name ?? 'Rajasthan'} · {t.navMarket}
-              </div>
-              <h1 id="market-heading" className="page-title">
-                {t.marketTitle}
-              </h1>
-            </div>
-
-            {marketLoading && <p className="muted">{t.loadingWeather}</p>}
-
-            {market && !marketLoading && (
-              <div className="stack">
-                {market.prices_retrieved && market.records.length > 0 ? (
-                  market.records.slice(0, 10).map((rec, i) => (
-                    <div key={`${rec.crop}-${rec.mandi}-${i}`} className="soft-card market-card">
-                      <div className="market-card-top">
-                        <MustardCropIllustration />
-                        <div>
-                          <div className="market-crop">{rec.crop}</div>
-                          <div className="small muted">{rec.mandi}</div>
-                        </div>
-                        <div className="market-price">
-                          {rec.modal_price} {rec.unit}
-                        </div>
-                      </div>
-                      <div className="small muted">
-                        {rec.reported_date} · {rec.source}
-                      </div>
-                    </div>
-                  ))
-                ) : (
-                  <div className="soft-card stack">
-                    <div className="market-card-top">
-                      <MustardCropIllustration />
-                      <div>
-                        <div className="market-crop">{t.marketCropName}</div>
-                        <div className="small muted">{selectedLocation?.name ?? 'Rajasthan'}</div>
-                      </div>
-                    </div>
-                    <p className="empty-state-title">{t.marketUnavailableTitle}</p>
-                    <p className="muted small">
-                      {lang === 'hi' ? market.message_hi : market.message_en}
-                    </p>
-                    <p className="small muted">
-                      Source: {market.source_name} · Checked:{' '}
-                      {formatTimeShort(market.checked_at_utc)}
-                    </p>
-                  </div>
-                )}
-
-                <a
-                  href={market.official_url}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="btn-primary link-btn"
-                >
-                  {t.viewMorePrices}
-                </a>
-              </div>
-            )}
-          </section>
-        )}
       </main>
 
       <BottomNav
         activeTab={activeTab}
-        showSubView={subView !== 'none'}
+        showSubView={showAlerts}
         lang={lang}
         isSpeaking={isSpeaking}
         onSelectTab={(tab) => {
-          setSubView('none');
+          setShowAlerts(false);
           setActiveTab(tab);
         }}
         onListen={() => void handleListen()}

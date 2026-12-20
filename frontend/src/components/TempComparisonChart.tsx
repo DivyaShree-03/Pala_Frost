@@ -1,3 +1,5 @@
+import type { Lang } from '../i18n';
+
 export interface ComparisonRow {
   night_date: string;
   observed_sampled_min_c: number;
@@ -8,9 +10,10 @@ export interface ComparisonRow {
 interface Props {
   title: string;
   rows: ComparisonRow[];
+  lang: Lang;
 }
 
-export function TempComparisonChart({ title, rows }: Props) {
+export function TempComparisonChart({ title, rows, lang }: Props) {
   if (rows.length === 0) {
     return null;
   }
@@ -45,15 +48,15 @@ export function TempComparisonChart({ title, rows }: Props) {
   const y5 = yAt(5);
   const show5Line = 5 >= minT && 5 <= maxT;
 
+  const obsLegend = lang === 'hi' ? 'दर्ज तापमान' : 'Observed';
+  const ecmwfLegend = lang === 'hi' ? 'ECMWF' : 'ECMWF';
+  const medLegend = lang === 'hi' ? '7-मॉडल मध्यमान' : '7-Model Median';
+  const proxyLabel = lang === 'hi' ? '5°C सीमा' : '5°C proxy';
+
   return (
     <div className="chart-card">
       <div className="chart-title">{title}</div>
-      <svg
-        viewBox={`0 0 ${width} ${height}`}
-        className="chart-svg"
-        role="img"
-        aria-label={title}
-      >
+      <svg viewBox={`0 0 ${width} ${height}`} className="chart-svg" role="img" aria-label={title}>
         <line x1={padL} y1={padT} x2={padL} y2={height - padB} stroke="#c8c2b4" strokeWidth="1" />
         <line
           x1={padL}
@@ -75,7 +78,7 @@ export function TempComparisonChart({ title, rows }: Props) {
               strokeDasharray="4 3"
             />
             <text x={width - padR - 2} y={y5 - 3} fontSize="8" fill="#8b6007" textAnchor="end">
-              5°C proxy
+              {proxyLabel}
             </text>
           </>
         )}
@@ -123,13 +126,13 @@ export function TempComparisonChart({ title, rows }: Props) {
       </svg>
       <div className="chart-legend">
         <span>
-          <i className="dot dot-obs" /> Observed (GHCNh)
+          <i className="dot dot-obs" /> {obsLegend}
         </span>
         <span>
-          <i className="dot dot-ecmwf" /> ECMWF
+          <i className="dot dot-ecmwf" /> {ecmwfLegend}
         </span>
         <span>
-          <i className="dot dot-med" /> 7-Model Median
+          <i className="dot dot-med" /> {medLegend}
         </span>
       </div>
     </div>

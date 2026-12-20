@@ -317,6 +317,62 @@ def fetch_open_meteo_live_forecast(
     )
 
 
+def fetch_open_meteo_point_weather(
+    *,
+    latitude: float,
+    longitude: float,
+    target_night_date: date,
+    fetcher: Fetcher = default_http_fetch,
+) -> dict[str, object]:
+    """Fetch genuine current temperature and tonight's min for arbitrary coordinates (not persisted)."""
+    params = urllib.parse.urlencode(
+        {
+            "latitude": f"{latitude:.4f}",
+            "longitude": f"{longitude:.4f}",
+            "current": "temperature_2m",
+            "hourly": "temperature_2m",
+            "models": "ecmwf_ifs025",
+            "forecast_days": "2",
+            "timezone": "UTC",
+        }
+    )
+    url = f"https://api.open-meteo.com/v1/forecast?{params}"
+    fetched_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    status, body = fetcher(url, 15)
+    if status != 200:
+        raise WeatherIngestionError(f"Unexpected HTTP {status} from {url}")
+    try:
+        data = json.loads(body)
+    except json.JSONDecodeError as exc:
+        raise WeatherIngestionError(f"Malformed JSON from Open-Meteo: {exc}") from exc
+    if not isinstance(data, dict) or data.get("error"):
+        raise WeatherIngestionError(f"Open-Meteo error: {data.get('reason') if isinstance(data, dict) else 'invalid'}")
+
+    cur_block = data.get("current") if isinstance(data.get("current"), dict) else {}
+    current_temp = _valid_finite_temp(cur_block.get("temperature_2m"))
+    current_time = str(cur_block.get("time")) if cur_block.get("time") else None
+
+    hourly = data.get("hourly") if isinstance(data.get("hourly"), dict) else {}
+    times = hourly.get("time") or []
+    vals = hourly.get("temperature_2m") or []
+    night_temps: list[float] = []
+    for raw_ts, raw_v in zip(times, vals):
+        v = _valid_finite_temp(raw_v)
+        if v is None:
+            continue
+        dt = _parse_iso_utc(str(raw_ts))
+        if is_in_primary_night_window(dt, target_night_date):
+            night_temps.append(v)
+
+    return {
+        "current_temperature_c": round(current_temp, 1) if current_temp is not None else None,
+        "current_observed_time_utc": current_time,
+        "tonight_min_c": round(min(night_temps), 1) if night_temps else None,
+        "fetched_at_utc": fetched_at,
+        "model_id": "ecmwf_ifs025",
+    }
+
+
 def parse_ghcnh_psv(
     *,
     psv_text: str,

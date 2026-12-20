@@ -29,11 +29,12 @@ from app.weather.ingestion import (
     WeatherIngestionError,
     expected_primary_observed_timestamps,
     fetch_open_meteo_live_forecast,
+    fetch_open_meteo_point_weather,
     night_utc_bounds,
 )
 from app.weather.location import evaluate_gps_location
 from app.weather.market import get_mustard_market_info
-from app.weather.stations import CHURU_STATION, FORECAST_MODELS, PILOT_LOCATIONS
+from app.weather.stations import CHURU_STATION, FORECAST_MODELS, PILOT_LOCATION_MAP, PILOT_LOCATIONS
 from app.weather.store import (
     init_weather_db,
     load_forecast_points,
@@ -227,6 +228,16 @@ def create_app() -> FastAPI:
             if fetched_points:
                 save_forecast_points(db_path, fetched_points)
 
+        current_weather: dict[str, object] | None = None
+        try:
+            current_weather = fetch_open_meteo_point_weather(
+                latitude=CHURU_STATION.latitude,
+                longitude=CHURU_STATION.longitude,
+                target_night_date=target_date,
+            )
+        except WeatherIngestionError:
+            current_weather = None
+
         assessment = assess_night_forecast(
             station=CHURU_STATION,
             validation_status="preliminary_temp_only",
@@ -243,9 +254,72 @@ def create_app() -> FastAPI:
         )
         return {
             "assessment": asdict(assessment),
+            "current_temperature_c": current_weather["current_temperature_c"] if current_weather else None,
+            "current_observed_time_utc": current_weather["current_observed_time_utc"] if current_weather else None,
             "fetch_errors": fetch_errors,
             "used_cache": used_cache,
             "alert_outcome": asdict(alert_outcome),
+        }
+
+    @app.get("/api/weather/pilot/{location_id}/live")
+    def get_pilot_live_weather(location_id: str) -> dict:
+        loc = PILOT_LOCATION_MAP.get(location_id)
+        if loc is None:
+            raise HTTPException(status_code=404, detail="Unknown pilot location")
+        now_utc = datetime.now(timezone.utc)
+        target_date = current_ist_night_date(now_utc)
+        try:
+            weather = fetch_open_meteo_point_weather(
+                latitude=loc.latitude,
+                longitude=loc.longitude,
+                target_night_date=target_date,
+            )
+        except WeatherIngestionError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        return {
+            "location_id": loc.location_id,
+            "location_name": loc.name,
+            "district": loc.district,
+            "night_date": target_date.isoformat(),
+            "assessment_available": loc.location_id == CHURU_STATION.station_id,
+            **weather,
+        }
+
+    @app.post("/api/weather/gps-weather")
+    def post_gps_weather(body: GpsCheckBody) -> dict:
+        """Evaluate Churu GPS mapping and fetch ephemeral local weather without storing GPS coords."""
+        gps_result = evaluate_gps_location(
+            latitude=body.latitude,
+            longitude=body.longitude,
+            accuracy_m=body.accuracy_m,
+        )
+        weather: dict[str, object] | None = None
+        weather_error: str | None = None
+        area_label = "Your GPS location"
+        if (
+            gps_result.status in ("SUGGEST_CHURU", "UNSUPPORTED_AREA")
+            and body.latitude is not None
+            and body.longitude is not None
+        ):
+            if gps_result.status == "SUGGEST_CHURU":
+                area_label = "Near Churu, Rajasthan"
+            else:
+                area_label = f"Area near {body.latitude:.1f}°N, {body.longitude:.1f}°E"
+            try:
+                target_date = current_ist_night_date()
+                weather = fetch_open_meteo_point_weather(
+                    latitude=body.latitude,
+                    longitude=body.longitude,
+                    target_night_date=target_date,
+                )
+            except WeatherIngestionError as exc:
+                weather_error = str(exc)
+        return {
+            "gps": asdict(gps_result),
+            "area_label": area_label,
+            "assessment_available": False,
+            "weather": weather,
+            "weather_error": weather_error,
         }
 
     @app.get("/api/assessment/churu/historical-demo")
@@ -322,8 +396,9 @@ def create_app() -> FastAPI:
         }
 
     @app.get("/api/market/mustard")
-    def get_market_mustard() -> dict:
-        return asdict(get_mustard_market_info())
+    @app.get("/api/market/prices")
+    def get_market_mustard(district: str | None = Query(default=None)) -> dict:
+        return asdict(get_mustard_market_info(district=district))
 
     @app.get("/api/alerts")
     def get_alerts(mode: AlertFilterMode = Query(default="ALL")) -> dict:
