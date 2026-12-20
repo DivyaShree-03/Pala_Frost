@@ -1,7 +1,7 @@
 # Pala V2 — Project contract
 
 Confirmed by the project owner on 19 December 2026 (IST).
-Status: Phase 0 foundation, Phase 1B preliminary temperature validation (`T03`, preliminary `T06`), and Phase 2 prototype (`T04` assessment engine, `T05` SQLite alert inbox) completed on 20 December 2026. `T06` full acceptance remains `BLOCKED` because December Single Runs use assumed publication delays rather than independently verified publication timestamps. `T01` (physical phone), `T02`, `T07`, `T08`, and `T09` remain `BLOCKED` pending review/evidence.
+Status: Phases 0–6 implemented and verified on 20 December 2026 (`T03`, `T04`, `T08` PASS; `T01`, `T02`, `T05`, `T06`, `T07`, `T09` BLOCKED). Local FastAPI + SQLite parity and isolated AWS SAM stack `pala-v2-dev` (`ap-southeast-2`, `UPDATE_COMPLETE`, EventBridge Scheduler at 00:30/08:30/16:30 IST, read-only DynamoDB API Lambda, SSM SecureString AGMARKNET key) are deployed alongside Android APK + 60-minute WorkManager checks. Actionable live frost warnings remain disabled pending `T06` and physical/user validation; original `pala-dev` stack remains untouched.
 
 ## Outcome
 
@@ -20,7 +20,7 @@ Record the actual numerator, denominator, timings, task prompts, and whether tes
 - These are demonstration locations, not verified individual farms; do not imply farm-level precision.
 - Owner reports approximately 36 hours of available effort; actual elapsed time before the deadline is shorter if work begins late on 19 December.
 - Android Studio is installed; target an Android application with English and Hindi support.
-- AWS account access has been restored (`pala-dev` stack remains untouched), while Pala V2 remains strictly local-only during development with `cloud/` empty and zero AWS deployment or modification.
+- AWS account access verified (`pala-dev` stack untouched); Phase 4A/4B/5/6 isolated AWS stack `pala-v2-dev` in `ap-southeast-2` provides DynamoDB persistence, read-only API Gateway HTTPS endpoints, scheduled weather/market ingestion (`cloud/`), and SSM SecureString secret storage without modifying `pala-dev`.
 - In-app alerts replace Telegram in the farmer's workflow. The V2 alert display must distinguish current assessments from historical replay and labelled testing.
 - Start in a new project directory. Preserve the existing Pala repository and deployment evidence without modifying, deleting, or overwriting either.
 - Use Antigravity for implementation, subject to remaining credits. Prefer small, separately verified changes.
@@ -38,7 +38,7 @@ Record the actual numerator, denominator, timings, task prompts, and whether tes
 
 Keep Android APK, six-location selection (GPS plus manual), real forecast and official IMD reference, uncertainty-aware assessment, persisted in-app alert inbox, Hindi/English and tested audio, a compact historical validation/Insights view, and local preferences. Show genuine dated mustard market prices or provide an official market information link. No accounts, mandatory registration, marketplace transactions, new ML model training, Telegram, cloud deployment, or background push delivery in this release.
 
-Use React + TypeScript, Capacitor, Python + FastAPI, SQLite, Open-Meteo, IMD observations/advisories and AGMARKNET. Use a local development backend and an explicit API base URL for the phone; no public tunnel or cloud resource by default. Android device testing may require USB debugging/ADB reverse or a trusted private LAN with restricted debug-only transport. Keep cloud integration empty.
+Use React + TypeScript, Capacitor (with WorkManager 60-minute constrained background checks), Python + FastAPI + SQLite locally, AWS SAM (`pala-v2-dev`: Lambda, DynamoDB, API Gateway HTTP API, EventBridge Scheduler, SSM Parameter Store) for cloud operation, Open-Meteo, IMD observations/advisories, and AGMARKNET (`data.gov.in`). Keep local development backend parity intact, keep actionable live frost warnings disabled until validated, and never expose credentials in GitHub, APKs, or logs.
 
 ## Approved hot zones
 

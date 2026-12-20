@@ -63,16 +63,16 @@ public class PalaAlertsPlugin extends Plugin {
                 .setRequiredNetworkType(NetworkType.CONNECTED)
                 .build();
 
-        // Conservative 8-hour polling aligned with AWS 00:30 / 08:30 / 16:30 IST schedule
+        // Conservative 60-minute background polling with network constraint
         PeriodicWorkRequest periodic = new PeriodicWorkRequest.Builder(
-                ColdWeatherWorker.class, 8, TimeUnit.HOURS)
+                ColdWeatherWorker.class, 60, TimeUnit.MINUTES)
                 .setConstraints(constraints)
                 .build();
 
         WorkManager wm = WorkManager.getInstance(getContext());
         wm.enqueueUniquePeriodicWork(
                 PERIODIC_WORK_NAME,
-                ExistingPeriodicWorkPolicy.KEEP,
+                ExistingPeriodicWorkPolicy.UPDATE,
                 periodic);
 
         if (triggerImmediate) {

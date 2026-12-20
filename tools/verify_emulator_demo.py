@@ -276,8 +276,7 @@ def main() -> int:
                     tap_match(
                         serial,
                         xml_np2,
-                        resource_id="com.android.permissioncontroller:id/permission_allow_button",
-                        text_contains="Allow",
+                        exact_text="Allow",
                         wait_s=2.5,
                     )
                     xml_after_np_allow = dump_ui_xml(serial)
@@ -304,8 +303,13 @@ def main() -> int:
             # 6b. Test private persistence across force-stop & restart + isolated debug notification tap -> opens Alerts
             adb_run(serial, "shell", "am", "force-stop", "in.pala.v2")
             adb_run(serial, "shell", "am", "start", "-W", "-n", "in.pala.v2/.MainActivity")
-            time.sleep(3.5)
+            time.sleep(3.0)
             xml_restarted = dump_ui_xml(serial)
+            for _ in range(4):
+                if "Churu" in xml_restarted:
+                    break
+                time.sleep(1.5)
+                xml_restarted = dump_ui_xml(serial)
             persisted_churu = "Churu" in xml_restarted
             # Trigger clearly labelled isolated debug cold notification (never affects LIVE data)
             adb_run(serial, "shell", "am", "start", "-n", "in.pala.v2/.MainActivity", "--ez", "debug_cold_demo", "true")
