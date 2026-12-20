@@ -1,15 +1,70 @@
-"""Verify the Phase 3 debug APK on a running Android emulator via ADB reverse."""
+"""Verify the redesigned Phase 3 APK on a running Android emulator and capture 6 screen shots."""
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 import tempfile
 import time
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 APK_PATH = ROOT / "frontend" / "android" / "app" / "build" / "outputs" / "apk" / "debug" / "app-debug.apk"
+SHOT_DIR = ROOT / "evidence" / "screenshots"
+
+
+def adb_run(serial: str, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["adb", "-s", serial, *args],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=check,
+    )
+
+
+def screencap(serial: str, dest: Path) -> None:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    raw = subprocess.check_output(["adb", "-s", serial, "exec-out", "screencap", "-p"])
+    dest.write_bytes(raw)
+
+
+def dump_ui_xml(serial: str) -> str:
+    adb_run(serial, "shell", "uiautomator", "dump", "/sdcard/pala_ui.xml", check=False)
+    return adb_run(serial, "shell", "cat", "/sdcard/pala_ui.xml", check=False).stdout
+
+
+def find_node_center(xml_str: str, *, text_contains: str | None = None, content_desc: str | None = None) -> tuple[int, int] | None:
+    try:
+        root = ET.fromstring(xml_str)
+    except ET.ParseError:
+        return None
+    for n in root.iter("node"):
+        txt = n.attrib.get("text", "")
+        desc = n.attrib.get("content-desc", "")
+        ok = False
+        if text_contains and text_contains in txt:
+            ok = True
+        if content_desc and content_desc in desc:
+            ok = True
+        if ok:
+            m = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", n.attrib.get("bounds", ""))
+            if m:
+                x1, y1, x2, y2 = map(int, m.groups())
+                return ((x1 + x2) // 2, (y1 + y2) // 2)
+    return None
+
+
+def tap_match(serial: str, xml_str: str, *, text_contains: str | None = None, content_desc: str | None = None, wait_s: float = 1.8) -> bool:
+    pt = find_node_center(xml_str, text_contains=text_contains, content_desc=content_desc)
+    if not pt:
+        return False
+    adb_run(serial, "shell", "input", "tap", str(pt[0]), str(pt[1]), check=False)
+    time.sleep(wait_s)
+    return True
 
 
 def detect_emulator() -> str:
@@ -18,7 +73,7 @@ def detect_emulator() -> str:
         parts = line.strip().split()
         if len(parts) >= 2 and parts[1] == "device":
             return parts[0]
-    raise RuntimeError("No online Android emulator or device found in `adb devices`.")
+    raise RuntimeError("No online Android emulator or device found.")
 
 
 def main() -> int:
@@ -26,13 +81,13 @@ def main() -> int:
         raise RuntimeError(f"Missing debug APK at {APK_PATH}")
 
     serial = sys.argv[1] if len(sys.argv) > 1 else detect_emulator()
-    boot = subprocess.check_output(
-        ["adb", "-s", serial, "shell", "getprop", "sys.boot_completed"],
-        text=True,
-    ).strip()
+    boot = adb_run(serial, "shell", "getprop", "sys.boot_completed").stdout.strip()
     if boot != "1":
-        raise RuntimeError(f"Device {serial} has sys.boot_completed={boot!r}")
-    print(f"Using online emulator: {serial} (sys.boot_completed=1)")
+        raise RuntimeError(f"Device {serial} sys.boot_completed={boot!r}")
+
+    # Wake and dismiss lockscreen before launching app
+    adb_run(serial, "shell", "input", "keyevent", "KEYCODE_WAKEUP", check=False)
+    adb_run(serial, "shell", "wm", "dismiss-keyguard", check=False)
 
     with tempfile.TemporaryDirectory() as tmp:
         env = os.environ.copy()
@@ -60,74 +115,66 @@ def main() -> int:
         )
         try:
             time.sleep(3)
-            subprocess.run(["adb", "-s", serial, "reverse", "tcp:8000", "tcp:8000"], check=True)
-            subprocess.run(["adb", "-s", serial, "install", "-r", str(APK_PATH)], check=True)
-            subprocess.run(
-                ["adb", "-s", serial, "shell", "pm", "grant", "in.pala.v2", "android.permission.ACCESS_FINE_LOCATION"],
-                check=False,
-            )
-            subprocess.run(["adb", "-s", serial, "shell", "am", "force-stop", "in.pala.v2"], check=True)
-            subprocess.run(
-                ["adb", "-s", serial, "shell", "am", "start", "-W", "-n", "in.pala.v2/.MainActivity"],
-                check=True,
-            )
-            time.sleep(7)
-            subprocess.run(["adb", "-s", serial, "shell", "uiautomator", "dump", "/sdcard/pala_ui.xml"], check=False)
-            ui_xml = subprocess.run(
-                ["adb", "-s", serial, "shell", "cat", "/sdcard/pala_ui.xml"],
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-            ).stdout
-            (ROOT / "evidence" / "emulator_phase3_ui.xml").write_text(ui_xml, encoding="utf-8")
-            print(f"Captured English UI hierarchy bytes: {len(ui_xml)}")
+            adb_run(serial, "reverse", "tcp:8000", "tcp:8000")
+            adb_run(serial, "install", "-r", str(APK_PATH))
+            adb_run(serial, "shell", "pm", "grant", "in.pala.v2", "android.permission.ACCESS_FINE_LOCATION", check=False)
+            adb_run(serial, "shell", "am", "force-stop", "in.pala.v2")
+            adb_run(serial, "shell", "am", "start", "-W", "-n", "in.pala.v2/.MainActivity")
+            time.sleep(5)
 
-            # Find center coordinates of 'Listen' and 'हिंदी' buttons and tap them cleanly
-            import re, xml.etree.ElementTree as ET
-            def find_center(xml_str: str, needle: str) -> tuple[int, int] | None:
-                root = ET.fromstring(xml_str)
-                for n in root.iter("node"):
-                    txt = n.attrib.get("text", "")
-                    if needle in txt:
-                        m = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", n.attrib.get("bounds", ""))
-                        if m:
-                            x1, y1, x2, y2 = map(int, m.groups())
-                            return ((x1 + x2) // 2, (y1 + y2) // 2)
-                return None
+            # 1. Initial GPS Home
+            xml_1 = dump_ui_xml(serial)
+            screencap(serial, SHOT_DIR / "01_initial_gps_home.png")
+            print("1. Initial home captured, bytes=", len(xml_1))
 
-            listen_pt = find_center(ui_xml, "Listen")
-            if listen_pt:
-                subprocess.run(["adb", "-s", serial, "shell", "input", "tap", str(listen_pt[0]), str(listen_pt[1])], check=False)
-                time.sleep(2)
-            hindi_pt = find_center(ui_xml, "हिंदी")
-            if hindi_pt:
-                subprocess.run(["adb", "-s", serial, "shell", "input", "tap", str(hindi_pt[0]), str(hindi_pt[1])], check=False)
-                time.sleep(2)
-                subprocess.run(["adb", "-s", serial, "shell", "uiautomator", "dump", "/sdcard/pala_hi_ui.xml"], check=False)
-                hi_xml = subprocess.run(
-                    ["adb", "-s", serial, "shell", "cat", "/sdcard/pala_hi_ui.xml"],
-                    capture_output=True,
-                    text=True,
-                    encoding="utf-8",
-                    errors="replace",
-                ).stdout
-                sunen_pt = find_center(hi_xml, "सुनें")
-                if sunen_pt:
-                    subprocess.run(["adb", "-s", serial, "shell", "input", "tap", str(sunen_pt[0]), str(sunen_pt[1])], check=False)
-                    time.sleep(2)
-                    subprocess.run(["adb", "-s", serial, "shell", "uiautomator", "dump", "/sdcard/pala_hi_ui.xml"], check=False)
-                    hi_xml = subprocess.run(
-                        ["adb", "-s", serial, "shell", "cat", "/sdcard/pala_hi_ui.xml"],
-                        capture_output=True,
-                        text=True,
-                        encoding="utf-8",
-                        errors="replace",
-                    ).stdout
-                (ROOT / "evidence" / "emulator_phase3_hindi_ui.xml").write_text(hi_xml, encoding="utf-8")
-                print(f"Captured Hindi UI hierarchy bytes: {len(hi_xml)}")
+            # Tap Historical Example (Jan 12) or scroll down if needed
+            if not tap_match(serial, xml_1, text_contains="View Jan 12 Historical Example", wait_s=2.5):
+                adb_run(serial, "shell", "input", "swipe", "540", "1600", "540", "900", "300", check=False)
+                time.sleep(1.0)
+                xml_1b = dump_ui_xml(serial)
+                tap_match(serial, xml_1b, text_contains="View Jan 12 Historical Example", wait_s=2.5)
+
+            # 2. Selected Location Home (Churu confirmed, Jan 12 historical case)
+            xml_2 = dump_ui_xml(serial)
+            screencap(serial, SHOT_DIR / "02_selected_location_home.png")
+            print("2. Selected location home captured, bytes=", len(xml_2))
+
+            # Test central Listen button
+            tapped_listen = tap_match(serial, xml_2, text_contains="Listen", content_desc="Listen", wait_s=1.5)
+            print("Central Listen tapped:", tapped_listen)
+
+            # 3. Switch to Hindi and capture Hindi Home
+            tap_match(serial, xml_2, text_contains="हिंदी", wait_s=1.8)
+            xml_3 = dump_ui_xml(serial)
+            # Test Hindi सुनें button too
+            tap_match(serial, xml_3, text_contains="सुनें", content_desc="सुनें", wait_s=1.5)
+            xml_3_after = dump_ui_xml(serial)
+            screencap(serial, SHOT_DIR / "03_hindi_home.png")
+            print("3. Hindi home captured, bytes=", len(xml_3_after))
+
+            # Switch back to EN for English screenshots of Research, Market, Alerts
+            tap_match(serial, xml_3_after, text_contains="EN", wait_s=1.2)
+            xml_en = dump_ui_xml(serial)
+
+            # 4. Research / Insights
+            tap_match(serial, xml_en, text_contains="Insights", wait_s=2.0)
+            screencap(serial, SHOT_DIR / "04_research.png")
+            print("4. Research captured")
+
+            # 5. Market
+            xml_4 = dump_ui_xml(serial)
+            tap_match(serial, xml_4, text_contains="Market", wait_s=2.5)
+            screencap(serial, SHOT_DIR / "05_market.png")
+            print("5. Market captured")
+
+            # 6. Alerts (opened via header Alert Bell)
+            xml_5 = dump_ui_xml(serial)
+            tap_match(serial, xml_5, content_desc="Alerts", wait_s=2.0)
+            screencap(serial, SHOT_DIR / "06_alerts.png")
+            print("6. Alerts captured")
+
         finally:
-            subprocess.run(["adb", "-s", serial, "reverse", "--remove-all"], check=False)
+            adb_run(serial, "reverse", "--remove-all", check=False)
             proc.terminate()
             try:
                 out, _ = proc.communicate(timeout=5)
