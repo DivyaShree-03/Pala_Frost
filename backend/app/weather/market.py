@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import socket
 import threading
 import time
 import urllib.error
@@ -18,6 +19,8 @@ AGMARKNET_PORTAL_URL = "https://agmarknet.gov.in/"
 DATA_GOV_RESOURCE_ID = "9ef84268-d588-465a-a308-a864a43d0070"
 DATA_GOV_ENDPOINT = f"https://api.data.gov.in/resource/{DATA_GOV_RESOURCE_ID}"
 CACHE_TTL_SECONDS = 1800  # 30 minutes
+UPSTREAM_TIMEOUT_SECONDS = 7
+OVERALL_MARKET_BUDGET_SECONDS = 19.0
 DEFAULT_PRICE_UNIT = "INR/Quintal"
 
 _CACHE_LOCK = threading.Lock()
@@ -60,8 +63,10 @@ class MarketInfoResponse:
     commodity: str
     source_name: str
     official_url: str
-    status: str  # "live_records_available" | "official_link_available" | "official_link_unreachable"
-    scope: str  # "district" | "rajasthan_wide" | "unavailable"
+    status: str  # live_records_available | no_matching_records | missing_api_key | upstream_timeout | upstream_error
+    reason_code: str
+    api_key_configured: bool
+    scope: str  # district | rajasthan_wide | unavailable
     requested_district: str | None
     http_status: int | None
     checked_at_utc: str
@@ -70,6 +75,7 @@ class MarketInfoResponse:
     highest_comparable: HighestComparableNote | None
     message_en: str
     message_hi: str
+    portal_reachable: bool | None = None
 
 
 def clear_market_cache() -> None:
@@ -99,13 +105,33 @@ def _read_api_key() -> str:
     return ""
 
 
-def _default_http_get(url: str, timeout: int = 10) -> tuple[int, str]:
-    req = urllib.request.Request(url, headers={"User-Agent": "PalaV2-Market/0.4"})
+def is_api_key_configured() -> bool:
+    """Return whether DATA_GOV_IN_API_KEY is available without revealing its value."""
+    return bool(_read_api_key())
+
+
+def _default_http_get(url: str, timeout: int = UPSTREAM_TIMEOUT_SECONDS) -> tuple[int, str]:
+    req = urllib.request.Request(url, headers={"User-Agent": "PalaV2-Market/0.5"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return int(resp.status), resp.read().decode("utf-8", errors="replace")
 
 
-def _fetch_with_retry(url: str, getter: HttpJsonGetter, timeout: int = 10) -> tuple[int, str]:
+def _is_timeout_exc(exc: BaseException) -> bool:
+    if isinstance(exc, (TimeoutError, socket.timeout)):
+        return True
+    if isinstance(exc, urllib.error.URLError) and isinstance(
+        exc.reason, (TimeoutError, socket.timeout)
+    ):
+        return True
+    msg = str(exc).lower()
+    return "timed out" in msg or "timeout" in msg
+
+
+def _fetch_with_retry(
+    url: str,
+    getter: HttpJsonGetter,
+    timeout: int = UPSTREAM_TIMEOUT_SECONDS,
+) -> tuple[int, str]:
     last_exc: Exception | None = None
     for attempt in range(2):
         try:
@@ -115,7 +141,7 @@ def _fetch_with_retry(url: str, getter: HttpJsonGetter, timeout: int = 10) -> tu
         except Exception as exc:
             last_exc = exc
             if attempt == 0:
-                time.sleep(0.5)
+                time.sleep(0.3)
     assert last_exc is not None
     raise last_exc
 
@@ -133,7 +159,6 @@ def _parse_positive_float(raw: object) -> float | None:
 
 
 def _parse_date_key(arrival_date: str) -> tuple[int, int, int]:
-    # AGMARKNET uses dd/mm/yyyy; fall back safely on YYYY-MM-DD
     text = arrival_date.strip()
     for fmt in ("%d/%m/%Y", "%Y-%m-%d"):
         try:
@@ -190,7 +215,7 @@ def parse_agmarknet_records(raw_records: list[dict]) -> list[MarketRecord]:
 def _select_top_crops_and_comparable(
     records: list[MarketRecord],
 ) -> tuple[tuple[MarketRecord, ...], HighestComparableNote | None]:
-    # Sort newest date first, mustard priority first, then modal_price desc
+    # Sort mustard priority first, newest date first, then modal_price desc
     ordered = sorted(
         records,
         key=lambda r: (
@@ -201,7 +226,6 @@ def _select_top_crops_and_comparable(
         reverse=True,
     )
 
-    # Identify highest reported modal price across >=2 markets for identical (crop, variety, grade, date, unit)
     groups: dict[tuple[str, str, str, str, str], list[MarketRecord]] = {}
     for rec in ordered:
         key = (
@@ -215,7 +239,6 @@ def _select_top_crops_and_comparable(
 
     comparable_note: HighestComparableNote | None = None
     best_group: list[MarketRecord] | None = None
-    # Prefer mustard comparable group first, otherwise largest comparable group with newest date
     for key, grp in sorted(
         groups.items(),
         key=lambda kv: (
@@ -244,7 +267,6 @@ def _select_top_crops_and_comparable(
             compared_markets_count=len({g.mandi.lower() for g in best_group}),
         )
 
-    # Pick up to 10 distinct crops (prioritizing mustard, and retaining comparable winner first)
     selected: list[MarketRecord] = []
     seen_crops: set[str] = set()
     if top_record_for_group is not None:
@@ -267,9 +289,20 @@ def _select_top_crops_and_comparable(
     return tuple(selected), comparable_note
 
 
+def _probe_official_portal(getter: HttpJsonGetter) -> tuple[bool, int | None]:
+    try:
+        portal_status, _ = getter(AGMARKNET_PORTAL_URL, 4)
+        return (200 <= portal_status < 400), portal_status
+    except urllib.error.HTTPError as exc:
+        return False, int(exc.code)
+    except Exception:
+        return False, None
+
+
 def get_mustard_market_info(
     *,
     district: str | None = None,
+    refresh: bool = False,
     getter: HttpJsonGetter = _default_http_get,
     api_key_override: str | None = None,
 ) -> MarketInfoResponse:
@@ -278,102 +311,24 @@ def get_mustard_market_info(
     cache_key = f"Rajasthan:{clean_district or 'ALL'}"
     now_mono = time.monotonic()
 
-    with _CACHE_LOCK:
-        cached = _MARKET_CACHE.get(cache_key)
-        if cached and (now_mono - cached[0]) < CACHE_TTL_SECONDS:
-            return cached[1]
+    if not refresh:
+        with _CACHE_LOCK:
+            cached = _MARKET_CACHE.get(cache_key)
+            if cached and (now_mono - cached[0]) < CACHE_TTL_SECONDS:
+                return cached[1]
 
     checked_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
     api_key = (api_key_override if api_key_override is not None else _read_api_key()).strip()
 
-    if api_key:
-        try:
-            records: list[MarketRecord] = []
-            scope = "unavailable"
-            http_status: int | None = None
-
-            if clean_district:
-                q_dist = urllib.parse.urlencode(
-                    {
-                        "api-key": api_key,
-                        "format": "json",
-                        "limit": "100",
-                        "filters[state]": "Rajasthan",
-                        "filters[district]": clean_district,
-                    }
-                )
-                status, body = _fetch_with_retry(f"{DATA_GOV_ENDPOINT}?{q_dist}", getter, 10)
-                http_status = status
-                if status == 200:
-                    payload = json.loads(body)
-                    records = parse_agmarknet_records(payload.get("records", []))
-                    if records:
-                        scope = "district"
-
-            if not records:
-                q_state = urllib.parse.urlencode(
-                    {
-                        "api-key": api_key,
-                        "format": "json",
-                        "limit": "100",
-                        "filters[state]": "Rajasthan",
-                    }
-                )
-                status, body = _fetch_with_retry(f"{DATA_GOV_ENDPOINT}?{q_state}", getter, 10)
-                http_status = status
-                if status == 200:
-                    payload = json.loads(body)
-                    records = parse_agmarknet_records(payload.get("records", []))
-                    if records:
-                        scope = "rajasthan_wide"
-
-            if records:
-                top_records, comparable = _select_top_crops_and_comparable(records)
-                if scope == "district" and clean_district:
-                    msg_en = f"Showing verified AGMARKNET mandi records for {clean_district}, Rajasthan."
-                    msg_hi = f"{clean_district}, राजस्थान के लिए सत्यापित AGMARKNET मंडी भाव।"
-                else:
-                    msg_en = (
-                        f"No recent records for {clean_district}; showing Rajasthan-wide AGMARKNET prices."
-                        if clean_district
-                        else "Showing Rajasthan-wide verified AGMARKNET mandi prices."
-                    )
-                    msg_hi = (
-                        f"{clean_district} जिले का डेटा उपलब्ध नहीं है; पूरे राजस्थान के AGMARKNET भाव दिखाए गए हैं।"
-                        if clean_district
-                        else "पूरे राजस्थान के सत्यापित AGMARKNET मंडी भाव।"
-                    )
-                resp = MarketInfoResponse(
-                    commodity="Mustard",
-                    source_name="AGMARKNET (data.gov.in)",
-                    official_url=AGMARKNET_PORTAL_URL,
-                    status="live_records_available",
-                    scope=scope,
-                    requested_district=clean_district,
-                    http_status=http_status,
-                    checked_at_utc=checked_at,
-                    prices_retrieved=True,
-                    records=top_records,
-                    highest_comparable=comparable,
-                    message_en=msg_en,
-                    message_hi=msg_hi,
-                )
-                with _CACHE_LOCK:
-                    _MARKET_CACHE[cache_key] = (now_mono, resp)
-                return resp
-        except Exception:
-            # Never expose API key or raw query URL in error/fallback responses.
-            pass
-
-    # Approved fallback: verify official AGMARKNET portal link without inventing prices
-    try:
-        portal_status, _ = _fetch_with_retry(AGMARKNET_PORTAL_URL, getter, 8)
-        reachable = 200 <= portal_status < 400
-        resp = MarketInfoResponse(
+    if not api_key:
+        reachable, portal_status = _probe_official_portal(getter)
+        return MarketInfoResponse(
             commodity="Mustard",
             source_name="AGMARKNET (Ministry of Agriculture & Farmers Welfare)",
             official_url=AGMARKNET_PORTAL_URL,
-            status="official_link_available" if reachable else "official_link_unreachable",
+            status="missing_api_key",
+            reason_code="missing_api_key",
+            api_key_configured=False,
             scope="unavailable",
             requested_district=clean_district,
             http_status=portal_status,
@@ -381,20 +336,196 @@ def get_mustard_market_info(
             prices_retrieved=False,
             records=(),
             highest_comparable=None,
+            portal_reachable=reachable,
             message_en=(
-                "Live mandi price records are currently unavailable from the backend feed. "
-                "Open the official AGMARKNET portal for dated Rajasthan prices."
+                "Backend DATA_GOV_IN_API_KEY is not configured. Add it to backend environment to fetch "
+                "live AGMARKNET prices, or open the official portal."
             ),
             message_hi=(
-                "अभी लाइव मंडी भाव प्राप्त नहीं हो सके। ताज़ा राजस्थान भाव देखने के लिए आधिकारिक AGMARKNET पोर्टल खोलें।"
+                "बैकएंड सर्वर पर DATA_GOV_IN_API_KEY सेट नहीं है। लाइव मंडी भाव के लिए कुंजी सेट करें या आधिकारिक AGMARKNET पोर्टल खोलें।"
             ),
         )
-    except Exception:
-        resp = MarketInfoResponse(
+
+    started_mono = time.monotonic()
+    try:
+        records: list[MarketRecord] = []
+        scope = "unavailable"
+        http_status: int | None = None
+
+        if clean_district:
+            q_dist = urllib.parse.urlencode(
+                {
+                    "api-key": api_key,
+                    "format": "json",
+                    "limit": "100",
+                    "filters[state]": "Rajasthan",
+                    "filters[district]": clean_district,
+                }
+            )
+            status, body = _fetch_with_retry(
+                f"{DATA_GOV_ENDPOINT}?{q_dist}", getter, UPSTREAM_TIMEOUT_SECONDS
+            )
+            http_status = status
+            if status >= 400:
+                raise urllib.error.HTTPError(
+                    DATA_GOV_ENDPOINT, status, f"HTTP {status}", hdrs=None, fp=None
+                )
+            payload = json.loads(body)
+            records = parse_agmarknet_records(payload.get("records", []))
+            if records:
+                scope = "district"
+
+        if not records and (time.monotonic() - started_mono) < OVERALL_MARKET_BUDGET_SECONDS:
+            q_state = urllib.parse.urlencode(
+                {
+                    "api-key": api_key,
+                    "format": "json",
+                    "limit": "100",
+                    "filters[state]": "Rajasthan",
+                }
+            )
+            status, body = _fetch_with_retry(
+                f"{DATA_GOV_ENDPOINT}?{q_state}", getter, UPSTREAM_TIMEOUT_SECONDS
+            )
+            http_status = status
+            if status >= 400:
+                raise urllib.error.HTTPError(
+                    DATA_GOV_ENDPOINT, status, f"HTTP {status}", hdrs=None, fp=None
+                )
+            payload = json.loads(body)
+            state_records = parse_agmarknet_records(payload.get("records", []))
+            if clean_district and state_records:
+                # Also catch case/whitespace district variants inside state feed
+                matched_dist = [
+                    r for r in state_records if r.district.strip().lower() == clean_district.lower()
+                ]
+                if matched_dist:
+                    records = matched_dist
+                    scope = "district"
+                else:
+                    records = state_records
+                    scope = "rajasthan_wide"
+            elif state_records:
+                records = state_records
+                scope = "rajasthan_wide"
+
+        if records:
+            top_records, comparable = _select_top_crops_and_comparable(records)
+            if scope == "district" and clean_district:
+                msg_en = f"Showing verified AGMARKNET mandi records for {clean_district}, Rajasthan."
+                msg_hi = f"{clean_district}, राजस्थान के लिए सत्यापित AGMARKNET मंडी भाव।"
+            else:
+                msg_en = (
+                    f"No recent records for {clean_district}; showing Rajasthan-wide AGMARKNET prices."
+                    if clean_district
+                    else "Showing Rajasthan-wide verified AGMARKNET mandi prices."
+                )
+                msg_hi = (
+                    f"{clean_district} जिले का डेटा उपलब्ध नहीं है; पूरे राजस्थान के AGMARKNET भाव दिखाए गए हैं।"
+                    if clean_district
+                    else "पूरे राजस्थान के सत्यापित AGMARKNET मंडी भाव।"
+                )
+            resp = MarketInfoResponse(
+                commodity="Mustard",
+                source_name="AGMARKNET (data.gov.in)",
+                official_url=AGMARKNET_PORTAL_URL,
+                status="live_records_available",
+                reason_code="ok",
+                api_key_configured=True,
+                scope=scope,
+                requested_district=clean_district,
+                http_status=http_status,
+                checked_at_utc=checked_at,
+                prices_retrieved=True,
+                records=top_records,
+                highest_comparable=comparable,
+                portal_reachable=True,
+                message_en=msg_en,
+                message_hi=msg_hi,
+            )
+            with _CACHE_LOCK:
+                _MARKET_CACHE[cache_key] = (time.monotonic(), resp)
+            return resp
+
+        # HTTP 200 returned, but zero valid dated crop records matched
+        return MarketInfoResponse(
             commodity="Mustard",
-            source_name="AGMARKNET (Ministry of Agriculture & Farmers Welfare)",
+            source_name="AGMARKNET (data.gov.in)",
             official_url=AGMARKNET_PORTAL_URL,
-            status="official_link_unreachable",
+            status="no_matching_records",
+            reason_code="no_matching_records",
+            api_key_configured=True,
+            scope="unavailable",
+            requested_district=clean_district,
+            http_status=http_status,
+            checked_at_utc=checked_at,
+            prices_retrieved=False,
+            records=(),
+            highest_comparable=None,
+            portal_reachable=True,
+            message_en=(
+                f"No dated AGMARKNET crop records were returned for {clean_district or 'Rajasthan'} right now."
+            ),
+            message_hi=(
+                f"{clean_district or 'राजस्थान'} के लिए अभी कोई ताज़ा AGMARKNET फसल भाव नहीं मिला।"
+            ),
+        )
+
+    except urllib.error.HTTPError as exc:
+        code = int(exc.code)
+        reason = f"upstream_http_{code}"
+        if code in (401, 403):
+            msg_en = f"AGMARKNET rejected backend credentials (HTTP {code}). Check DATA_GOV_IN_API_KEY."
+            msg_hi = f"AGMARKNET ने सर्वर API कुंजी अस्वीकार की (HTTP {code})। कुंजी की जांच करें।"
+        else:
+            msg_en = f"AGMARKNET upstream returned HTTP {code}. Tap Retry or open the official portal."
+            msg_hi = f"AGMARKNET सर्वर से त्रुटि (HTTP {code}) मिली। पुनः प्रयास करें या आधिकारिक पोर्टल खोलें।"
+        return MarketInfoResponse(
+            commodity="Mustard",
+            source_name="AGMARKNET (data.gov.in)",
+            official_url=AGMARKNET_PORTAL_URL,
+            status="upstream_error",
+            reason_code=reason,
+            api_key_configured=True,
+            scope="unavailable",
+            requested_district=clean_district,
+            http_status=code,
+            checked_at_utc=checked_at,
+            prices_retrieved=False,
+            records=(),
+            highest_comparable=None,
+            portal_reachable=None,
+            message_en=msg_en,
+            message_hi=msg_hi,
+        )
+
+    except Exception as exc:
+        if _is_timeout_exc(exc):
+            return MarketInfoResponse(
+                commodity="Mustard",
+                source_name="AGMARKNET (data.gov.in)",
+                official_url=AGMARKNET_PORTAL_URL,
+                status="upstream_timeout",
+                reason_code="upstream_timeout",
+                api_key_configured=True,
+                scope="unavailable",
+                requested_district=clean_district,
+                http_status=None,
+                checked_at_utc=checked_at,
+                prices_retrieved=False,
+                records=(),
+                highest_comparable=None,
+                portal_reachable=None,
+                message_en="AGMARKNET service timed out before responding. Tap Retry or open the official portal.",
+                message_hi="AGMARKNET सेवा से जवाब मिलने में समय समाप्त हो गया। पुनः प्रयास करें या आधिकारिक पोर्टल खोलें।",
+            )
+        return MarketInfoResponse(
+            commodity="Mustard",
+            source_name="AGMARKNET (data.gov.in)",
+            official_url=AGMARKNET_PORTAL_URL,
+            status="upstream_error",
+            reason_code="upstream_error",
+            api_key_configured=True,
             scope="unavailable",
             requested_district=clean_district,
             http_status=None,
@@ -402,12 +533,7 @@ def get_mustard_market_info(
             prices_retrieved=False,
             records=(),
             highest_comparable=None,
-            message_en=(
-                "Official AGMARKNET portal could not be reached right now. "
-                "No prices are invented; try again when online."
-            ),
-            message_hi=(
-                "अभी आधिकारिक AGMARKNET पोर्टल तक पहुंच नहीं हो सकी। कोई नकली भाव नहीं दिखाया गया है; इंटरनेट होने पर पुनः प्रयास करें।"
-            ),
+            portal_reachable=None,
+            message_en="Unable to fetch live AGMARKNET feed due to an upstream or network error. Tap Retry.",
+            message_hi="नेटवर्क या AGMARKNET सर्वर त्रुटि के कारण मंडी भाव नहीं मिल सके। पुनः प्रयास करें।",
         )
-    return resp

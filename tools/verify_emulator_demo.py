@@ -224,12 +224,16 @@ def main() -> int:
             screencap(serial, SHOT_DIR / "04_research.png")
             print("4. Research captured")
 
-            # 5. Market
+            # 5. Market (verify honest status + Retry button)
             xml_4 = dump_ui_xml(serial)
             tap_match(serial, xml_4, text_contains="Market", wait_s=3.5)
             xml_5 = dump_ui_xml(serial)
+            has_retry = "Retry" in xml_5
+            if has_retry:
+                tap_match(serial, xml_5, exact_text="Retry", wait_s=2.0)
+                xml_5 = dump_ui_xml(serial)
             screencap(serial, SHOT_DIR / "05_market.png")
-            print("5. Market captured, status len=", len(xml_5))
+            print("5. Market captured, retry_visible=", has_retry, "status len=", len(xml_5))
 
             # 6. Alerts (opened via header Alert Bell)
             tapped_bell = tap_match(serial, xml_5, content_desc="Alerts", wait_s=2.5)

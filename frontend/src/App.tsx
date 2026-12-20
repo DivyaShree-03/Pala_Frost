@@ -14,7 +14,6 @@ import {
   localizeLocationName,
   stateHeadline,
   stateNextStep,
-  stateSummaryNote,
   type Lang,
 } from './i18n';
 import { acquireDeviceLocation } from './location';
@@ -116,6 +115,8 @@ interface HighestComparableNote {
 interface MarketResponse {
   official_url: string;
   status: string;
+  reason_code?: string;
+  api_key_configured?: boolean;
   scope: string;
   requested_district: string | null;
   checked_at_utc: string;
@@ -124,6 +125,12 @@ interface MarketResponse {
   highest_comparable: HighestComparableNote | null;
   message_en: string;
   message_hi: string;
+}
+
+class RequestTimeoutError extends Error {
+  constructor() {
+    super('REQUEST_TIMEOUT');
+  }
 }
 
 type ConfirmedLocation =
@@ -142,7 +149,11 @@ async function fetchJsonWithTimeout<T>(
 ): Promise<T> {
   const { timeoutMs = 8000, externalSignal, ...init } = opts;
   const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  let timedOut = false;
+  const timer = window.setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
   const onAbort = () => controller.abort();
   externalSignal?.addEventListener('abort', onAbort);
   try {
@@ -151,6 +162,11 @@ async function fetchJsonWithTimeout<T>(
       throw new Error(`HTTP ${res.status}`);
     }
     return (await res.json()) as T;
+  } catch (err) {
+    if (timedOut) {
+      throw new RequestTimeoutError();
+    }
+    throw err;
   } finally {
     window.clearTimeout(timer);
     externalSignal?.removeEventListener('abort', onAbort);
@@ -287,27 +303,32 @@ export default function App() {
   );
 
   const loadMarket = useCallback(
-    async (district?: string | null) => {
+    async (district?: string | null, forceRefresh = false) => {
       setMarketLoading(true);
       try {
-        const qs = district ? `?district=${encodeURIComponent(district)}` : '';
+        const params = new URLSearchParams();
+        if (district) params.set('district', district);
+        if (forceRefresh) params.set('refresh', 'true');
+        const qs = params.toString() ? `?${params.toString()}` : '';
         const data = await fetchJsonWithTimeout<MarketResponse>(
           `${apiBaseUrl}/api/market/prices${qs}`,
-          { timeoutMs: 10000 }
+          { timeoutMs: 25000 }
         );
         setMarket(data);
-      } catch {
+      } catch (err) {
+        const isTimeout = err instanceof RequestTimeoutError;
         setMarket({
           official_url: 'https://agmarknet.gov.in/',
-          status: 'official_link_unreachable',
+          status: isTimeout ? 'frontend_timeout' : 'backend_unreachable',
+          reason_code: isTimeout ? 'frontend_timeout' : 'backend_unreachable',
           scope: 'unavailable',
           requested_district: district ?? null,
           checked_at_utc: new Date().toISOString(),
           prices_retrieved: false,
           records: [],
           highest_comparable: null,
-          message_en: COPY.en.marketUnavailableBody,
-          message_hi: COPY.hi.marketUnavailableBody,
+          message_en: isTimeout ? COPY.en.marketTimeoutBody : COPY.en.marketBackendUnreachableBody,
+          message_hi: isTimeout ? COPY.hi.marketTimeoutBody : COPY.hi.marketBackendUnreachableBody,
         });
       } finally {
         setMarketLoading(false);
@@ -337,7 +358,7 @@ export default function App() {
     if (activeTab === 'market') {
       const targetDistrict = selectedPilotLoc?.district ?? null;
       if (!market || market.requested_district !== targetDistrict) {
-        void loadMarket(targetDistrict);
+        void loadMarket(targetDistrict, false);
       }
     }
   }, [activeTab, loadMarket, market, selectedPilotLoc?.district]);
@@ -824,8 +845,7 @@ export default function App() {
                           ) : (
                             locations.map((loc) => (
                               <option key={loc.location_id} value={loc.location_id}>
-                                {localizeLocationName(loc.location_id, loc.name, lang)} (
-                                {localizeDistrictName(loc.location_id, loc.district, lang)})
+                                {localizeLocationName(loc.location_id, loc.name, lang)}
                               </option>
                             ))
                           )}
@@ -841,15 +861,6 @@ export default function App() {
                         <h1 id="region-heading" className="region-title">
                           {regionDisplayName()}
                         </h1>
-                        {confirmedLocation.kind === 'pilot' && selectedPilotLoc && (
-                          <p className="small muted" style={{ margin: 0 }}>
-                            {localizeDistrictName(
-                              selectedPilotLoc.location_id,
-                              selectedPilotLoc.district,
-                              lang
-                            )}
-                          </p>
-                        )}
                       </div>
                       <button
                         type="button"
@@ -879,21 +890,11 @@ export default function App() {
                               <span>
                                 {confirmedLocation.currentTempC !== null
                                   ? t.currentTempLabel
-                                  : t.tonightMinLabel}
+                                  : t.forecastTempLabel}
                               </span>
-                              {confirmedLocation.tonightMinC !== null &&
-                                confirmedLocation.currentTempC !== null && (
-                                  <span>
-                                    {t.tonightMinLabel}:{' '}
-                                    {confirmedLocation.tonightMinC.toFixed(1)}°C
-                                  </span>
-                                )}
                             </div>
                           </div>
                           <h2 className="assessment-headline">{t.unsupportedAssessmentTitle}</h2>
-                          <p className="small" style={{ margin: 0 }}>
-                            {t.unsupportedAssessmentBody}
-                          </p>
                           <p className="small muted" style={{ margin: 0 }}>
                             {t.lastUpdated}: {formatTimeShort(confirmedLocation.fetchedAtUtc)}
                           </p>
@@ -914,30 +915,24 @@ export default function App() {
                                   ?.current_temperature_c !== undefined
                                   ? `${pilotWeatherCache[confirmedLocation.locationId].current_temperature_c?.toFixed(1)}°C`
                                   : pilotWeatherCache[confirmedLocation.locationId]?.tonight_min_c !==
-                                      undefined
-                                    ? `${pilotWeatherCache[confirmedLocation.locationId]?.tonight_min_c?.toFixed(1) ?? '--'}°C`
+                                        null &&
+                                      pilotWeatherCache[confirmedLocation.locationId]?.tonight_min_c !==
+                                        undefined
+                                    ? `${pilotWeatherCache[confirmedLocation.locationId].tonight_min_c?.toFixed(1)}°C`
                                     : '--°C'}
                               </span>
                               <div className="temp-caption">
-                                <span>{t.currentTempLabel}</span>
-                                {pilotWeatherCache[confirmedLocation.locationId]?.tonight_min_c !==
-                                  null &&
-                                  pilotWeatherCache[confirmedLocation.locationId]?.tonight_min_c !==
-                                    undefined && (
-                                    <span>
-                                      {t.tonightMinLabel}:{' '}
-                                      {pilotWeatherCache[
-                                        confirmedLocation.locationId
-                                      ].tonight_min_c?.toFixed(1)}
-                                      °C
-                                    </span>
-                                  )}
+                                <span>
+                                  {pilotWeatherCache[confirmedLocation.locationId]
+                                    ?.current_temperature_c !== null &&
+                                  pilotWeatherCache[confirmedLocation.locationId]
+                                    ?.current_temperature_c !== undefined
+                                    ? t.currentTempLabel
+                                    : t.forecastTempLabel}
+                                </span>
                               </div>
                             </div>
                             <h2 className="assessment-headline">{t.unsupportedAssessmentTitle}</h2>
-                            <p className="small" style={{ margin: 0 }}>
-                              {t.pilotOutsideBanner}
-                            </p>
                             <p className="small muted" style={{ margin: 0 }}>
                               {t.lastUpdated}:{' '}
                               {formatTimeShort(
@@ -984,15 +979,8 @@ export default function App() {
                                   <span>
                                     {churuLive.current_temperature_c !== null
                                       ? t.currentTempLabel
-                                      : t.tonightMinLabel}
+                                      : t.forecastTempLabel}
                                   </span>
-                                  {churuLive.current_temperature_c !== null &&
-                                    churuLive.assessment.ecmwf_full_window_min_c !== null && (
-                                      <span>
-                                        {t.tonightMinLabel}:{' '}
-                                        {churuLive.assessment.ecmwf_full_window_min_c.toFixed(1)}°C
-                                      </span>
-                                    )}
                                 </div>
                               </div>
 
@@ -1005,9 +993,6 @@ export default function App() {
                               <h2 className="assessment-headline">
                                 {stateHeadline(churuLive.assessment.state, lang)}
                               </h2>
-                              <p className="small" style={{ margin: 0 }}>
-                                {stateSummaryNote(churuLive.assessment.state, lang)}
-                              </p>
                               <p className="small muted" style={{ margin: 0 }}>
                                 {t.lastUpdated}:{' '}
                                 {formatTimeShort(churuLive.assessment.fetched_at_utc)}
@@ -1060,7 +1045,15 @@ export default function App() {
                       <>
                         <div className="pill-banner">
                           {market.scope === 'district' && market.requested_district
-                            ? t.marketScopeDistrict(market.requested_district)
+                            ? t.marketScopeDistrict(
+                                localizeDistrictName(
+                                  confirmedLocation?.kind === 'pilot'
+                                    ? confirmedLocation.locationId
+                                    : null,
+                                  market.requested_district,
+                                  lang
+                                )
+                              )
                             : t.marketScopeRajasthan}
                         </div>
 
@@ -1113,24 +1106,54 @@ export default function App() {
                           <MustardCropIllustration />
                           <div>
                             <div className="market-crop">{t.marketCropDefault}</div>
-                            <div className="small muted">{regionDisplayName()}</div>
                           </div>
                         </div>
-                        <p className="empty-state-title">{t.marketUnavailableTitle}</p>
+                        <p className="empty-state-title">
+                          {market.status === 'missing_api_key'
+                            ? t.marketMissingKeyTitle
+                            : market.status === 'no_matching_records'
+                              ? t.marketNoRecordsTitle
+                              : market.status === 'upstream_timeout' ||
+                                  market.status === 'frontend_timeout'
+                                ? t.marketTimeoutTitle
+                                : market.status === 'backend_unreachable'
+                                  ? t.marketBackendUnreachableTitle
+                                  : market.status === 'upstream_error'
+                                    ? t.marketUpstreamErrorTitle
+                                    : t.marketUnavailableTitle}
+                        </p>
                         <p className="muted small">
                           {lang === 'hi' ? market.message_hi : market.message_en}
                         </p>
+                        <button
+                          type="button"
+                          className="btn-secondary align-start"
+                          onClick={() => void loadMarket(selectedPilotLoc?.district ?? null, true)}
+                        >
+                          {t.retryMarketBtn}
+                        </button>
                       </div>
                     )}
 
-                    <a
-                      href={market.official_url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="btn-primary link-btn"
-                    >
-                      {t.viewMorePrices}
-                    </a>
+                    <div className="btn-row">
+                      {market.prices_retrieved && (
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          onClick={() => void loadMarket(selectedPilotLoc?.district ?? null, true)}
+                        >
+                          {t.retryMarketBtn}
+                        </button>
+                      )}
+                      <a
+                        href={market.official_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="btn-primary link-btn"
+                      >
+                        {t.viewMorePrices}
+                      </a>
+                    </div>
                   </div>
                 )}
               </section>

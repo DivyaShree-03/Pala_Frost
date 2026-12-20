@@ -33,7 +33,7 @@ from app.weather.ingestion import (
     night_utc_bounds,
 )
 from app.weather.location import evaluate_gps_location
-from app.weather.market import get_mustard_market_info
+from app.weather.market import get_mustard_market_info, is_api_key_configured
 from app.weather.stations import CHURU_STATION, FORECAST_MODELS, PILOT_LOCATION_MAP, PILOT_LOCATIONS
 from app.weather.store import (
     init_weather_db,
@@ -164,6 +164,7 @@ def create_app() -> FastAPI:
                 "ok": db_ok,
                 "error": db_error,
             },
+            "market_api_key_configured": is_api_key_configured(),
             "cloud": "empty",
         }
         return JSONResponse(content=payload, status_code=200 if db_ok else 503)
@@ -397,8 +398,11 @@ def create_app() -> FastAPI:
 
     @app.get("/api/market/mustard")
     @app.get("/api/market/prices")
-    def get_market_mustard(district: str | None = Query(default=None)) -> dict:
-        return asdict(get_mustard_market_info(district=district))
+    def get_market_mustard(
+        district: str | None = Query(default=None),
+        refresh: bool = Query(default=False),
+    ) -> dict:
+        return asdict(get_mustard_market_info(district=district, refresh=refresh))
 
     @app.get("/api/alerts")
     def get_alerts(mode: AlertFilterMode = Query(default="ALL")) -> dict:

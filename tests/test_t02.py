@@ -68,6 +68,10 @@ class T02LocationMappingTests(unittest.TestCase):
         self.assertEqual(locs.status_code, 200)
         items = locs.json()["locations"]
         self.assertEqual(len(items), 6)
+        self.assertEqual(
+            [x["name"] for x in items],
+            ["Churu", "Bharatpur", "Fatehpur", "Harsawa Bara", "Jhunjhunu", "Nagaur"],
+        )
         by_id = {x["location_id"]: x for x in items}
         self.assertEqual(by_id["churu_wmo_42170"]["validation_status"], "preliminary_temp_only")
         for other_id in (

@@ -27,6 +27,7 @@ class HealthTests(unittest.TestCase):
                 self.assertEqual(body["cloud"], "empty")
                 self.assertTrue(body["database"]["ok"])
                 self.assertEqual(body["database"]["engine"], "sqlite")
+                self.assertIsInstance(body["market_api_key_configured"], bool)
                 self.assertTrue(db_file.is_file())
             finally:
                 if old_val is None:

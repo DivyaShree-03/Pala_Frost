@@ -1,9 +1,14 @@
-"""Tests for T08 official AGMARKNET (data.gov.in) integration, caching, and fallback."""
+"""Tests for T08 official AGMARKNET (data.gov.in) integration, root-cause diagnostics, and fallback."""
 from __future__ import annotations
 
 import json
 import unittest
+import urllib.error
+from unittest.mock import patch
 
+from fastapi.testclient import TestClient
+
+from app.main import create_app
 from app.weather.market import (
     AGMARKNET_PORTAL_URL,
     clear_market_cache,
@@ -19,46 +24,82 @@ class MarketTests(unittest.TestCase):
     def tearDown(self) -> None:
         clear_market_cache()
 
-    def test_official_link_and_unreachable_fallback_never_invent_prices(self) -> None:
+    def test_missing_api_key_distinguished_without_inventing_prices(self) -> None:
         ok = get_mustard_market_info(
             getter=lambda _u, _t: (200, "<html></html>"),
             api_key_override="",
         )
-        self.assertEqual(ok.status, "official_link_available")
+        self.assertEqual(ok.status, "missing_api_key")
+        self.assertEqual(ok.reason_code, "missing_api_key")
+        self.assertFalse(ok.api_key_configured)
+        self.assertTrue(ok.portal_reachable)
         self.assertEqual(ok.official_url, AGMARKNET_PORTAL_URL)
         self.assertFalse(ok.prices_retrieved)
         self.assertEqual(ok.records, ())
 
-        def fail_probe(_u: str, _t: int) -> tuple[int, str]:
-            raise OSError("network offline")
-
         clear_market_cache()
-        down = get_mustard_market_info(getter=fail_probe, api_key_override="")
-        self.assertEqual(down.status, "official_link_unreachable")
+        down = get_mustard_market_info(
+            getter=lambda _u, _t: (_ for _ in ()).throw(OSError("network offline")),
+            api_key_override="",
+        )
+        self.assertEqual(down.status, "missing_api_key")
+        self.assertFalse(down.portal_reachable)
         self.assertFalse(down.prices_retrieved)
         self.assertEqual(down.records, ())
+
+    def test_upstream_timeout_and_http_error_and_no_matching_records_distinguished(self) -> None:
+        def timeout_getter(_u: str, _t: int) -> tuple[int, str]:
+            raise TimeoutError("timed out reading data.gov.in")
+
+        t_res = get_mustard_market_info(
+            district="Churu",
+            getter=timeout_getter,
+            api_key_override="SECRET_KEY_1",
+        )
+        self.assertEqual(t_res.status, "upstream_timeout")
+        self.assertEqual(t_res.reason_code, "upstream_timeout")
+        self.assertTrue(t_res.api_key_configured)
+        self.assertFalse(t_res.prices_retrieved)
+        self.assertNotIn("SECRET_KEY_1", repr(t_res))
+
+        def http_403_getter(url: str, _t: int) -> tuple[int, str]:
+            raise urllib.error.HTTPError(url, 403, "Forbidden", hdrs=None, fp=None)
+
+        err_res = get_mustard_market_info(
+            district="Bharatpur",
+            getter=http_403_getter,
+            api_key_override="SECRET_KEY_2",
+        )
+        self.assertEqual(err_res.status, "upstream_error")
+        self.assertEqual(err_res.reason_code, "upstream_http_403")
+        self.assertEqual(err_res.http_status, 403)
+        self.assertFalse(err_res.prices_retrieved)
+        self.assertNotIn("SECRET_KEY_2", repr(err_res))
+
+        empty_res = get_mustard_market_info(
+            district="Churu",
+            getter=lambda _u, _t: (200, json.dumps({"records": []})),
+            api_key_override="TEST_KEY",
+        )
+        self.assertEqual(empty_res.status, "no_matching_records")
+        self.assertEqual(empty_res.reason_code, "no_matching_records")
+        self.assertFalse(empty_res.prices_retrieved)
 
     def test_parse_agmarknet_records_rejects_incomplete_or_invalid_rows(self) -> None:
         raw = [
             {
                 "commodity": "Mustard",
-                "market": "Churu",
-                "district": "Churu",
+                "market": "Bharatpur",
+                "district": "Bharatpur",
                 "state": "Rajasthan",
                 "variety": "Black",
                 "grade": "FAQ",
                 "arrival_date": "20/12/2026",
                 "modal_price": "5650",
-                "min_price": "5500",
-                "max_price": "5750",
             },
-            # Missing modal_price
             {"commodity": "Wheat", "market": "Churu", "arrival_date": "20/12/2026", "modal_price": ""},
-            # Non-positive modal_price
             {"commodity": "Gram", "market": "Churu", "arrival_date": "20/12/2026", "modal_price": "-10"},
-            # Invalid date
             {"commodity": "Barley", "market": "Churu", "arrival_date": "not-a-date", "modal_price": "2200"},
-            # Missing mandi
             {"commodity": "Bajra", "market": "", "arrival_date": "20/12/2026", "modal_price": "2400"},
         ]
         parsed = parse_agmarknet_records(raw)
@@ -67,9 +108,8 @@ class MarketTests(unittest.TestCase):
         self.assertEqual(parsed[0].modal_price, 5650.0)
         self.assertEqual(parsed[0].unit, "INR/Quintal")
 
-    def test_district_priority_ten_crop_cap_comparable_and_secret_safety(self) -> None:
+    def test_district_priority_ten_crop_cap_comparable_and_refresh_bypass(self) -> None:
         records = [
-            # Two comparable Mustard markets matching crop/variety/grade/date/unit
             {
                 "commodity": "Mustard",
                 "market": "Sardarshahar",
@@ -127,73 +167,89 @@ class MarketTests(unittest.TestCase):
         assert res.highest_comparable is not None
         self.assertEqual(res.highest_comparable.mandi, "Sardarshahar")
         self.assertEqual(res.highest_comparable.modal_price, 5825.0)
-        self.assertEqual(res.highest_comparable.compared_markets_count, 2)
         self.assertNotIn(secret, repr(res))
 
-        # Cached second call should not hit fake_getter again
-        res_cached = get_mustard_market_info(
-            district="Churu",
-            getter=fake_getter,
-            api_key_override=secret,
-        )
+        # Cached call uses memory cache; refresh=True forces fresh call
+        get_mustard_market_info(district="Churu", getter=fake_getter, api_key_override=secret)
         self.assertEqual(len(calls), 1)
-        self.assertEqual(res_cached.records[0].modal_price, 5825.0)
+        get_mustard_market_info(
+            district="Churu", refresh=True, getter=fake_getter, api_key_override=secret
+        )
+        self.assertEqual(len(calls), 2)
 
-    def test_rajasthan_wide_fallback_and_retry_and_secret_not_leaked_on_error(self) -> None:
-        attempts = {"n": 0}
-        state_payload = {
-            "records": [
-                {
-                    "commodity": "Wheat",
-                    "market": "Jaipur (F&V)",
-                    "district": "Jaipur",
-                    "state": "Rajasthan",
-                    "variety": "Dara",
-                    "grade": "FAQ",
-                    "arrival_date": "20/12/2026",
-                    "modal_price": "2650",
-                }
-            ]
-        }
-
-        def fallback_getter(url: str, _t: int) -> tuple[int, str]:
-            attempts["n"] += 1
-            if "filters%5Bdistrict%5D=Nagaur" in url:
-                # Simulate empty district feed
+    def test_bharatpur_non_mustard_and_rajasthan_wide_fallback_and_api_route(self) -> None:
+        # Bharatpur returns non-mustard crop directly; Sikar falls back to Rajasthan-wide
+        def route_getter(url: str, _t: int) -> tuple[int, str]:
+            if "filters%5Bdistrict%5D=Bharatpur" in url:
+                return 200, json.dumps(
+                    {
+                        "records": [
+                            {
+                                "commodity": "Wheat",
+                                "market": "Bharatpur",
+                                "district": "Bharatpur",
+                                "state": "Rajasthan",
+                                "variety": "Dara",
+                                "grade": "FAQ",
+                                "arrival_date": "20/12/2026",
+                                "modal_price": "2610",
+                            },
+                            {
+                                "commodity": "Bajra",
+                                "market": "Nadbai",
+                                "district": "Bharatpur",
+                                "state": "Rajasthan",
+                                "variety": "Hybrid",
+                                "grade": "FAQ",
+                                "arrival_date": "20/12/2026",
+                                "modal_price": "2380",
+                            },
+                        ]
+                    }
+                )
+            if "filters%5Bdistrict%5D=Sikar" in url:
                 return 200, json.dumps({"records": []})
-            if attempts["n"] == 2:
-                raise OSError("transient timeout")
-            return 200, json.dumps(state_payload)
+            return 200, json.dumps(
+                {
+                    "records": [
+                        {
+                            "commodity": "Guar",
+                            "market": "Bikaner",
+                            "district": "Bikaner",
+                            "state": "Rajasthan",
+                            "variety": "Local",
+                            "grade": "FAQ",
+                            "arrival_date": "20/12/2026",
+                            "modal_price": "5120",
+                        }
+                    ]
+                }
+            )
 
-        res = get_mustard_market_info(
-            district="Nagaur",
-            getter=fallback_getter,
-            api_key_override="TEST_KEY",
+        bharatpur = get_mustard_market_info(
+            district="Bharatpur",
+            getter=route_getter,
+            api_key_override="KEY_OK",
         )
-        self.assertEqual(res.status, "live_records_available")
-        self.assertEqual(res.scope, "rajasthan_wide")
-        self.assertEqual(res.requested_district, "Nagaur")
-        self.assertIn("Rajasthan-wide", res.message_en)
-        self.assertIsNone(res.highest_comparable)
-        self.assertEqual(attempts["n"], 3)
+        self.assertEqual(bharatpur.status, "live_records_available")
+        self.assertEqual(bharatpur.scope, "district")
+        self.assertEqual([r.crop for r in bharatpur.records], ["Wheat", "Bajra"])
 
-        # Ensure API key never leaks even if upstream fails and portal probe succeeds
-        clear_market_cache()
-        secret = "DO_NOT_LEAK_KEY_999"
-
-        def fail_api_ok_portal(url: str, _t: int) -> tuple[int, str]:
-            if "api.data.gov.in" in url:
-                raise RuntimeError(f"boom {url}")
-            return 200, "ok"
-
-        err_res = get_mustard_market_info(
-            district="Churu",
-            getter=fail_api_ok_portal,
-            api_key_override=secret,
+        sikar_fb = get_mustard_market_info(
+            district="Sikar",
+            getter=route_getter,
+            api_key_override="KEY_OK",
         )
-        self.assertEqual(err_res.status, "official_link_available")
-        self.assertFalse(err_res.prices_retrieved)
-        self.assertNotIn(secret, repr(err_res))
+        self.assertEqual(sikar_fb.status, "live_records_available")
+        self.assertEqual(sikar_fb.scope, "rajasthan_wide")
+        self.assertEqual(sikar_fb.records[0].crop, "Guar")
+
+        # Verify FastAPI route forwards district + refresh cleanly
+        with patch("app.main.get_mustard_market_info", return_value=bharatpur) as mocked:
+            client = TestClient(create_app())
+            resp = client.get("/api/market/prices?district=Bharatpur&refresh=true")
+            self.assertEqual(resp.status_code, 200)
+            mocked.assert_called_once_with(district="Bharatpur", refresh=True)
 
 
 if __name__ == "__main__":

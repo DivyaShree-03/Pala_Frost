@@ -3,8 +3,8 @@ export type Lang = 'en' | 'hi';
 const LOCATION_HI: Record<string, { name: string; district: string }> = {
   churu_wmo_42170: { name: 'चूरू', district: 'चूरू' },
   bharatpur_demo: { name: 'भरतपुर', district: 'भरतपुर' },
-  fatehpur_sikar_demo: { name: 'फतेहपुर (सीकर)', district: 'सीकर' },
-  harsawa_bara_sikar_demo: { name: 'हरसावा बड़ा (सीकर)', district: 'सीकर' },
+  fatehpur_sikar_demo: { name: 'फतेहपुर', district: 'सीकर' },
+  harsawa_bara_sikar_demo: { name: 'हरसावा बड़ा', district: 'सीकर' },
   jhunjhunu_demo: { name: 'झुंझुनू', district: 'झुंझुनू' },
   nagaur_demo: { name: 'नागौर', district: 'नागौर' },
 };
@@ -88,13 +88,14 @@ export const COPY = {
 
     // Screen 2: Location Confirmed
     changeLocation: 'Change location',
-    currentTempLabel: 'Current temperature (model)',
-    tonightMinLabel: 'Tonight’s predicted minimum',
+    currentTempLabel: 'Current temperature',
+    forecastTempLabel: 'Tonight’s forecast minimum',
+    tonightMinLabel: 'Tonight’s forecast minimum',
     lastUpdated: 'Last updated',
     nextStepTitle: 'What to do next',
     loadingWeather: 'Fetching live weather...',
     offlineNotice: 'Cannot reach weather service right now. Check your connection and try again.',
-    unsupportedAssessmentTitle: 'Frost assessment unavailable for this area',
+    unsupportedAssessmentTitle: 'Frost assessment unavailable',
     unsupportedAssessmentBody:
       'Live temperatures are shown for your area, but frost risk screening is validated only near Churu station. Watch official IMD advisories.',
     pilotOutsideBanner: 'Showing live local weather; Churu frost screening does not apply here.',
@@ -157,6 +158,16 @@ export const COPY = {
     marketUnavailableTitle: 'Live mandi prices currently unavailable',
     marketUnavailableBody:
       'Genuine dated AGMARKNET records are unavailable right now. Open the official portal below; no prices are invented.',
+    marketMissingKeyTitle: 'Market API credentials not configured',
+    marketNoRecordsTitle: 'No matching mandi records found',
+    marketTimeoutTitle: 'Market request timed out',
+    marketUpstreamErrorTitle: 'AGMARKNET service error',
+    marketBackendUnreachableTitle: 'Cannot reach Pala backend',
+    marketTimeoutBody:
+      'The request timed out before receiving mandi records. Tap Retry or open the official AGMARKNET portal.',
+    marketBackendUnreachableBody:
+      'Check that the local Pala backend is running and tap Retry.',
+    retryMarketBtn: 'Retry',
     viewMorePrices: 'View more prices',
     unitQuintal: 'INR/Quintal',
 
@@ -213,13 +224,14 @@ export const COPY = {
 
     // Screen 2: Location Confirmed
     changeLocation: 'क्षेत्र बदलें',
-    currentTempLabel: 'वर्तमान तापमान (मॉडल)',
+    currentTempLabel: 'वर्तमान तापमान',
+    forecastTempLabel: 'आज रात का संभावित न्यूनतम',
     tonightMinLabel: 'आज रात का संभावित न्यूनतम',
     lastUpdated: 'अंतिम अपडेट',
     nextStepTitle: 'अगला कदम',
     loadingWeather: 'लाइव मौसम लोड हो रहा है...',
     offlineNotice: 'अभी मौसम सेवा उपलब्ध नहीं है। इंटरनेट जांचें और फिर प्रयास करें।',
-    unsupportedAssessmentTitle: 'इस क्षेत्र के लिए पाला आकलन उपलब्ध नहीं है',
+    unsupportedAssessmentTitle: 'पाला आकलन उपलब्ध नहीं',
     unsupportedAssessmentBody:
       'आपके स्थान का लाइव तापमान दिखाया जा रहा है, लेकिन पाला जोखिम जांच केवल चूरू केंद्र के पास मान्य है। आधिकारिक मौसम सलाह देखें।',
     pilotOutsideBanner: 'लाइव स्थानीय तापमान दिखाया जा रहा है; चूरू पाला आकलन यहां लागू नहीं है।',
@@ -283,6 +295,16 @@ export const COPY = {
     marketUnavailableTitle: 'लाइव मंडी भाव अभी उपलब्ध नहीं हैं',
     marketUnavailableBody:
       'आधिकारिक डेटा फ़ीड से ताज़ा भाव अभी प्राप्त नहीं हुए। कोई नकली भाव नहीं दिखाया गया है; नीचे आधिकारिक पोर्टल खोलें।',
+    marketMissingKeyTitle: 'मंडी API कुंजी सेट नहीं है',
+    marketNoRecordsTitle: 'कोई मंडी रिकॉर्ड नहीं मिला',
+    marketTimeoutTitle: 'मंडी भाव अनुरोध का समय समाप्त',
+    marketUpstreamErrorTitle: 'AGMARKNET सेवा त्रुटि',
+    marketBackendUnreachableTitle: 'पाला बैकएंड से संपर्क नहीं हो सका',
+    marketTimeoutBody:
+      'मंडी भाव मिलने से पहले समय समाप्त हो गया। पुनः प्रयास करें या आधिकारिक AGMARKNET पोर्टल खोलें।',
+    marketBackendUnreachableBody:
+      'जांचें कि बैकएंड चल रहा है और पुनः प्रयास करें।',
+    retryMarketBtn: 'पुनः प्रयास करें',
     viewMorePrices: 'अधिक भाव देखें',
     unitQuintal: '₹/क्विंटल',
 

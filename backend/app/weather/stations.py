@@ -84,7 +84,7 @@ PILOT_LOCATIONS: tuple[PilotLocation, ...] = (
     ),
     PilotLocation(
         location_id="fatehpur_sikar_demo",
-        name="Fatehpur (Sikar)",
+        name="Fatehpur",
         district="Sikar",
         latitude=27.9946,
         longitude=74.9561,
@@ -92,13 +92,13 @@ PILOT_LOCATIONS: tuple[PilotLocation, ...] = (
         t06_status="BLOCKED",
         has_historical_demo=False,
         coverage_note=(
-            "Demonstration location only. No public historical station archive for Fatehpur (Sikar); "
+            "Demonstration location only. No public historical station archive for Fatehpur; "
             "Churu validation results must not be assumed to apply here."
         ),
     ),
     PilotLocation(
         location_id="harsawa_bara_sikar_demo",
-        name="Harsawa Bara (Sikar)",
+        name="Harsawa Bara",
         district="Sikar",
         latitude=27.9168,
         longitude=74.9851,
