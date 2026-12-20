@@ -1,8 +1,10 @@
-"""Authorized backend processor (WeatherAssessmentFunction) persisting weather, alerts, and market snapshots to DynamoDB."""
+"""Authorized backend processor (WeatherAssessmentFunction) with bounded execution budget."""
 from __future__ import annotations
 
 import json
 import os
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any, Callable
@@ -13,7 +15,7 @@ from pala_cloud.config import (
     PILOT_LOCATIONS,
     current_ist_night_date,
 )
-from pala_cloud.market import fetch_market_prices
+from pala_cloud.market import fetch_market_prices, fetch_rajasthan_market_bundle
 from pala_cloud.open_meteo import fetch_churu_seven_models, fetch_point_weather
 
 
@@ -33,10 +35,13 @@ def run_churu_weather_job(
     seven_model_fetcher: Callable[..., tuple[list[dict], list[dict[str, str]]]] = fetch_churu_seven_models,
     point_weather_fetcher: Callable[..., dict] = fetch_point_weather,
     market_fetcher: Callable[..., dict] | None = None,
+    market_bundle_fetcher: Callable[..., dict[str, dict]] | None = None,
     now_utc: datetime | None = None,
     include_pilots: bool = True,
     include_market: bool = True,
+    job_budget_seconds: float = 95.0,
 ) -> dict:
+    job_started = time.monotonic()
     ref_now = (now_utc or datetime.now(timezone.utc)).astimezone(timezone.utc)
     target_night = current_ist_night_date(ref_now)
     ttl_epoch = int((ref_now + timedelta(days=14)).timestamp())
@@ -110,70 +115,101 @@ def run_churu_weather_job(
         if err_code != "ConditionalCheckFailedException":
             raise
 
-    # 3. Pilot locations weather snapshots (so public GET never fetches upstream)
+    # 3. Pilot locations weather snapshots in parallel (bounded by remaining budget)
     pilot_saved = 0
-    if include_pilots:
-        for loc in PILOT_LOCATIONS:
-            try:
+    if include_pilots and (time.monotonic() - job_started) < job_budget_seconds:
+        with ThreadPoolExecutor(max_workers=len(PILOT_LOCATIONS)) as pool:
+            fut_map = {}
+            for loc in PILOT_LOCATIONS:
                 if loc.location_id == CHURU_STATION.location_id and current_weather is not None:
-                    pw = current_weather
-                else:
-                    pw = point_weather_fetcher(
-                        latitude=loc.latitude,
-                        longitude=loc.longitude,
-                        target_night_date=target_night,
-                    )
-                table.put_item(
-                    Item=_to_dynamodb_value(
-                        {
-                            "pk": f"PILOT_WEATHER#{loc.location_id}",
-                            "sk": f"NIGHT#{target_night.isoformat()}",
-                            "location_id": loc.location_id,
-                            "location_name": loc.name,
-                            "district": loc.district,
-                            "night_date": target_night.isoformat(),
-                            "assessment_available": loc.location_id == CHURU_STATION.location_id,
-                            "current_temperature_c": pw.get("current_temperature_c"),
-                            "current_observed_time_utc": pw.get("current_observed_time_utc"),
-                            "tonight_min_c": pw.get("tonight_min_c"),
-                            "fetched_at_utc": pw.get("fetched_at_utc") or ref_now.isoformat().replace("+00:00", "Z"),
-                            "source": pw.get("source", "Open-Meteo ECMWF IFS"),
-                            "expires_at": ttl_epoch,
-                        }
-                    )
+                    continue
+                fut = pool.submit(
+                    point_weather_fetcher,
+                    latitude=loc.latitude,
+                    longitude=loc.longitude,
+                    target_night_date=target_night,
                 )
-                pilot_saved += 1
-            except Exception:
-                continue
+                fut_map[fut] = loc
 
-    # 4. Bounded AGMARKNET market ingestion into DynamoDB (server-side API key only)
-    market_saved = 0
-    if include_market:
-        m_fn = market_fetcher or fetch_market_prices
-        seen_districts: list[str | None] = [None]
+            pilot_results: dict[str, dict] = {}
+            if current_weather is not None:
+                pilot_results[CHURU_STATION.location_id] = current_weather
+            for fut in as_completed(fut_map):
+                loc = fut_map[fut]
+                try:
+                    pilot_results[loc.location_id] = fut.result()
+                except Exception:
+                    continue
+
         for loc in PILOT_LOCATIONS:
-            if loc.district not in seen_districts:
-                seen_districts.append(loc.district)
-        for dist in seen_districts:
-            try:
-                m_res = m_fn(district=dist)
-                # Store verified records or honest non-secret diagnostic status
-                scope_key = dist or "ALL"
-                table.put_item(
-                    Item=_to_dynamodb_value(
-                        {
-                            "pk": f"MARKET#Rajasthan:{scope_key}",
-                            "sk": "LATEST",
-                            "payload": m_res,
-                            "fetched_at_utc": m_res.get("checked_at_utc") or ref_now.isoformat().replace("+00:00", "Z"),
-                            "expires_at": market_ttl_epoch,
-                        }
-                    )
-                )
-                market_saved += 1
-            except Exception:
+            pw = pilot_results.get(loc.location_id)
+            if not pw:
                 continue
+            table.put_item(
+                Item=_to_dynamodb_value(
+                    {
+                        "pk": f"PILOT_WEATHER#{loc.location_id}",
+                        "sk": f"NIGHT#{target_night.isoformat()}",
+                        "location_id": loc.location_id,
+                        "location_name": loc.name,
+                        "district": loc.district,
+                        "night_date": target_night.isoformat(),
+                        "assessment_available": loc.location_id == CHURU_STATION.location_id,
+                        "current_temperature_c": pw.get("current_temperature_c"),
+                        "current_observed_time_utc": pw.get("current_observed_time_utc"),
+                        "tonight_min_c": pw.get("tonight_min_c"),
+                        "fetched_at_utc": pw.get("fetched_at_utc") or ref_now.isoformat().replace("+00:00", "Z"),
+                        "source": pw.get("source", "Open-Meteo ECMWF IFS"),
+                        "expires_at": ttl_epoch,
+                    }
+                )
+            )
+            pilot_saved += 1
 
+    # 4. Bounded AGMARKNET market ingestion into DynamoDB (server-side SSM/env key only)
+    market_saved = 0
+    remaining_budget = job_budget_seconds - (time.monotonic() - job_started)
+    if include_market and remaining_budget > 5.0:
+        unique_districts: list[str] = []
+        for loc in PILOT_LOCATIONS:
+            if loc.district not in unique_districts:
+                unique_districts.append(loc.district)
+
+        bundle: dict[str, dict] = {}
+        if market_bundle_fetcher is not None:
+            bundle = market_bundle_fetcher(
+                districts=unique_districts,
+                budget_seconds=min(25.0, max(5.0, remaining_budget - 5.0)),
+            )
+        elif market_fetcher is not None:
+            for scope_key in [None, *unique_districts]:
+                if (time.monotonic() - job_started) >= job_budget_seconds:
+                    break
+                try:
+                    bundle[scope_key or "ALL"] = market_fetcher(district=scope_key)
+                except Exception:
+                    continue
+        else:
+            bundle = fetch_rajasthan_market_bundle(
+                districts=unique_districts,
+                budget_seconds=min(25.0, max(5.0, remaining_budget - 5.0)),
+            )
+
+        for scope_key, m_res in bundle.items():
+            table.put_item(
+                Item=_to_dynamodb_value(
+                    {
+                        "pk": f"MARKET#Rajasthan:{scope_key}",
+                        "sk": "LATEST",
+                        "payload": m_res,
+                        "fetched_at_utc": m_res.get("checked_at_utc") or ref_now.isoformat().replace("+00:00", "Z"),
+                        "expires_at": market_ttl_epoch,
+                    }
+                )
+            )
+            market_saved += 1
+
+    elapsed_s = round(time.monotonic() - job_started, 2)
     return {
         "ok": True,
         "night_date": target_night.isoformat(),
@@ -182,6 +218,7 @@ def run_churu_weather_job(
         "pilot_saved_count": pilot_saved,
         "market_saved_count": market_saved,
         "fetch_errors_count": len(fetch_errors),
+        "elapsed_seconds": elapsed_s,
     }
 
 

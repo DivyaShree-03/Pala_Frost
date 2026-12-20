@@ -26,7 +26,7 @@ from app.weather.assessment import assess_night_forecast  # noqa: E402
 from pala_cloud.api_handler import handle_api_request  # noqa: E402
 from pala_cloud.assessment import assess_churu_night  # noqa: E402
 from pala_cloud.config import FORECAST_MODELS, current_ist_night_date, night_utc_bounds  # noqa: E402
-from pala_cloud.market import fetch_market_prices  # noqa: E402
+from pala_cloud.market import fetch_market_prices, fetch_rajasthan_market_bundle  # noqa: E402
 from pala_cloud.weather_handler import run_churu_weather_job  # noqa: E402
 
 
@@ -137,20 +137,26 @@ class CloudPhase4AHardeningTests(unittest.TestCase):
         self.assertIn("NoEcho: true", raw)
         self.assertIn("PALA_LIVE_ALERTS_ENABLED: 'false'", raw)
         self.assertIn("Path: /api/insights/churu", raw)
+        self.assertIn("ThrottlingBurstLimit: 20", raw)
+        self.assertIn("ThrottlingRateLimit: 10", raw)
+        self.assertIn("Timeout: 120", raw)
+        self.assertIn("ssm:GetParameter", raw)
 
-        # ReadOnlyApiRole has zero write permissions; ApiFunction has zero DATA_GOV_IN_API_KEY
+        # ReadOnlyApiRole has zero write permissions or SSM access; ApiFunction has zero secret env vars
         api_role_block = raw.split("ReadOnlyApiRole:")[1].split("WeatherAssessmentFunction:")[0]
         self.assertIn("dynamodb:GetItem", api_role_block)
         self.assertIn("dynamodb:Query", api_role_block)
         self.assertNotIn("dynamodb:PutItem", api_role_block)
         self.assertNotIn("dynamodb:DeleteItem", api_role_block)
         self.assertNotIn("dynamodb:UpdateItem", api_role_block)
+        self.assertNotIn("ssm:GetParameter", api_role_block)
 
         api_fn_block = raw.split("ApiFunction:")[1].split("SchedulerInvokeRole:")[0]
         self.assertNotIn("DATA_GOV_IN_API_KEY", api_fn_block)
+        self.assertNotIn("DATA_GOV_IN_SSM_PARAM", api_fn_block)
 
         weather_fn_block = raw.split("WeatherAssessmentFunction:")[1].split("PalaHttpApi:")[0]
-        self.assertIn("DATA_GOV_IN_API_KEY", weather_fn_block)
+        self.assertIn("DATA_GOV_IN_SSM_PARAM", weather_fn_block)
 
     def test_local_and_cloud_assessment_exact_parity_across_all_states(self) -> None:
         now_utc = datetime(2026, 12, 20, 10, 0, tzinfo=timezone.utc)
@@ -406,6 +412,51 @@ class CloudPhase4AHardeningTests(unittest.TestCase):
             self.assertIsNone(json.loads(stale_pilot["body"])["current_temperature_c"])
 
         self.assertEqual(table.put_calls, puts_before_gets)
+
+    def test_ssm_resolution_slow_upstream_and_incomplete_ingestion_fail_safely(self) -> None:
+        table = FakeDynamoTable()
+        now_utc = datetime(2026, 12, 20, 10, 0, tzinfo=timezone.utc)
+
+        class FakeSsm:
+            def get_parameter(self, Name: str, WithDecryption: bool = True) -> dict:  # noqa: N803
+                self.called = (Name, WithDecryption)
+                return {"Parameter": {"Value": "SSM_TOP_SECRET_VALUE"}}
+
+        # Slow upstream market bundle times out safely without leaking key
+        with patch.dict(
+            os.environ,
+            {"DATA_GOV_IN_API_KEY": "", "DATA_GOV_IN_SSM_PARAM": "/pala-v2-dev/data-gov-in-api-key"},
+            clear=False,
+        ):
+            bundle = fetch_rajasthan_market_bundle(
+                districts=["Churu", "Bharatpur"],
+                getter=lambda _u, _t: (_ for _ in ()).throw(TimeoutError("upstream slow")),
+                ssm_client=FakeSsm(),
+                budget_seconds=5.0,
+            )
+        self.assertEqual(bundle["ALL"]["status"], "upstream_timeout")
+        self.assertFalse(bundle["ALL"]["prices_retrieved"])
+        self.assertNotIn("SSM_TOP_SECRET_VALUE", json.dumps(bundle))
+
+        # Incomplete 6/7 models + slow/failing pilot weather still persists INCOMPLETE_OR_STALE_FORECAST safely
+        partial_pts, _ = _build_paired_points(
+            now_utc,
+            lambda _m, _i: 2.0,
+            fetched_at=now_utc,
+            skip_last_hour_for="ukmo_global_deterministic_10km",
+        )
+        res = run_churu_weather_job(
+            table=table,
+            seven_model_fetcher=lambda **_kw: (partial_pts, [{"model_id": "ukmo_global_deterministic_10km", "error": "timeout"}]),
+            point_weather_fetcher=lambda **_kw: (_ for _ in ()).throw(TimeoutError("slow open-meteo")),
+            market_bundle_fetcher=lambda **_kw: bundle,
+            now_utc=now_utc,
+            job_budget_seconds=20.0,
+        )
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["state"], "INCOMPLETE_OR_STALE_FORECAST")
+        self.assertEqual(res["pilot_saved_count"], 0)
+        self.assertGreaterEqual(res["market_saved_count"], 1)
 
 
 if __name__ == "__main__":

@@ -112,7 +112,9 @@ def main() -> int:
     if not APK_PATH.is_file():
         raise RuntimeError(f"Missing debug APK at {APK_PATH}")
 
-    serial = sys.argv[1] if len(sys.argv) > 1 else detect_emulator()
+    cloud_mode = "--cloud" in sys.argv[1:]
+    pos_args = [a for a in sys.argv[1:] if a != "--cloud"]
+    serial = pos_args[0] if pos_args else detect_emulator()
     boot = adb_run(serial, "shell", "getprop", "sys.boot_completed").stdout.strip()
     if boot != "1":
         raise RuntimeError(f"Device {serial} sys.boot_completed={boot!r}")
@@ -120,33 +122,42 @@ def main() -> int:
     adb_run(serial, "shell", "input", "keyevent", "KEYCODE_WAKEUP", check=False)
     adb_run(serial, "shell", "wm", "dismiss-keyguard", check=False)
 
-    with tempfile.TemporaryDirectory() as tmp:
-        env = os.environ.copy()
-        env["PALA_DB_PATH"] = str(Path(tmp) / "emu_verify.sqlite3")
-        proc = subprocess.Popen(
-            [
-                sys.executable,
-                "-m",
-                "uvicorn",
-                "app.main:app",
-                "--app-dir",
-                "backend",
-                "--host",
-                "127.0.0.1",
-                "--port",
-                "8000",
-            ],
-            cwd=ROOT,
-            env=env,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-        )
-        try:
+    proc: subprocess.Popen[str] | None = None
+    tmp_ctx = tempfile.TemporaryDirectory()
+    try:
+        tmp = tmp_ctx.name
+        if not cloud_mode:
+            env = os.environ.copy()
+            env["PALA_DB_PATH"] = str(Path(tmp) / "emu_verify.sqlite3")
+            proc = subprocess.Popen(
+                [
+                    sys.executable,
+                    "-m",
+                    "uvicorn",
+                    "app.main:app",
+                    "--app-dir",
+                    "backend",
+                    "--host",
+                    "127.0.0.1",
+                    "--port",
+                    "8000",
+                ],
+                cwd=ROOT,
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            )
             time.sleep(3)
             adb_run(serial, "reverse", "tcp:8000", "tcp:8000")
+        else:
+            # Ensure local backend port forwarding is completely removed so only AWS HTTPS works
+            adb_run(serial, "reverse", "--remove-all", check=False)
+            print("Cloud mode active: local uvicorn disabled, adb reverse removed.")
+
+        try:
             adb_run(serial, "install", "-r", str(APK_PATH))
             adb_run(serial, "shell", "pm", "clear", "in.pala.v2", check=False)
             # Set Churu coordinates on emulator before launch (lon lat order)
@@ -195,7 +206,7 @@ def main() -> int:
                 # One retry if first GPS fix took >1s after permission grant
                 tap_match(serial, xml_suggest, text_contains="Use my location", wait_s=4.5)
                 xml_suggest = dump_ui_xml(serial)
-            confirmed_churu = tap_match(serial, xml_suggest, text_contains="Confirm Churu", wait_s=4.5)
+            confirmed_churu = tap_match(serial, xml_suggest, exact_text="Confirm Churu", wait_s=3.5)
             print("Confirmed Churu suggestion:", confirmed_churu)
 
             # 2. Selected Location Home (Churu live weather + assessment)
@@ -245,6 +256,8 @@ def main() -> int:
             tapped_bell = tap_match(serial, xml_5, content_desc="Alerts", wait_s=2.5)
             xml_6 = dump_ui_xml(serial)
             no_dev_buttons = ("Load Jan 12" not in xml_6) and ("Add Test Entry" not in xml_6)
+            # Test on-device Mark read toggle if an informational entry exists
+            toggled_read = tap_match(serial, xml_6, exact_text="Mark read", wait_s=1.2)
             # Tap central Listen button while on Alerts
             tap_match(serial, xml_6, exact_text="Listen", wait_s=1.5)
             screencap(serial, SHOT_DIR / "06_alerts.png")
@@ -252,6 +265,7 @@ def main() -> int:
                 "6. Alerts captured, bell=", tapped_bell,
                 "informational_shown=", "Informational update" in xml_6,
                 "no_dev_buttons=", no_dev_buttons,
+                "toggled_read=", toggled_read,
             )
 
             # 7. Switch manually to Harsawa Bara -> verify Home, Research (unavailable + Churu case link), Market, Alerts
@@ -304,14 +318,17 @@ def main() -> int:
 
         finally:
             adb_run(serial, "reverse", "--remove-all", check=False)
-            proc.terminate()
-            try:
-                out, _ = proc.communicate(timeout=5)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                out, _ = proc.communicate()
-            print("--- uvicorn log ---")
-            print(out)
+            if proc is not None:
+                proc.terminate()
+                try:
+                    out, _ = proc.communicate(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    out, _ = proc.communicate()
+                print("--- uvicorn log ---")
+                print(out)
+    finally:
+        tmp_ctx.cleanup()
     return 0
 
 

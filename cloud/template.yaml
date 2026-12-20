@@ -14,11 +14,15 @@ Parameters:
       - DISABLED
       - ENABLED
     Description: EventBridge nightly weather ingestion schedule state (DISABLED by default).
+  DataGovInSsmParam:
+    Type: String
+    Default: /pala-v2-dev/data-gov-in-api-key
+    Description: SSM Parameter Store SecureString name for backend-only AGMARKNET API key.
   DataGovInApiKey:
     Type: String
     Default: ''
     NoEcho: true
-    Description: Optional data.gov.in AGMARKNET API key injected securely at execution time.
+    Description: Optional NoEcho fallback parameter if SSM parameter is not used.
   CorsAllowOrigin:
     Type: String
     Default: '*'
@@ -102,6 +106,14 @@ Resources:
                   - dynamodb:PutItem
                   - dynamodb:Query
                 Resource: !GetAtt PalaStateTable.Arn
+        - PolicyName: ScopedSsmMarketKeyRead
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - ssm:GetParameter
+                Resource: !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${DataGovInSsmParam}'
 
   ReadOnlyApiRole:
     Type: AWS::IAM::Role
@@ -143,9 +155,10 @@ Resources:
       CodeUri: src/
       Handler: pala_cloud.weather_handler.lambda_handler
       Role: !GetAtt WeatherAssessmentRole.Arn
-      Timeout: 60
+      Timeout: 120
       Environment:
         Variables:
+          DATA_GOV_IN_SSM_PARAM: !Ref DataGovInSsmParam
           DATA_GOV_IN_API_KEY: !Ref DataGovInApiKey
       Description: Authorized backend worker fetching Open-Meteo and AGMARKNET data into DynamoDB.
 
@@ -153,6 +166,9 @@ Resources:
     Type: AWS::Serverless::HttpApi
     Properties:
       StageName: v1
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 20
+        ThrottlingRateLimit: 10
       CorsConfiguration:
         AllowOrigins:
           - !Ref CorsAllowOrigin

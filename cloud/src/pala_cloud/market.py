@@ -1,4 +1,4 @@
-"""Cloud AGMARKNET (data.gov.in) proxy helper with secret-free diagnostics and zero fabrication."""
+"""Cloud AGMARKNET (data.gov.in) proxy helper with SSM SecureString support and bounded budget."""
 from __future__ import annotations
 
 import json
@@ -19,13 +19,44 @@ UPSTREAM_TIMEOUT_SECONDS = 7
 OVERALL_BUDGET_SECONDS = 19.0
 DEFAULT_PRICE_UNIT = "INR/Quintal"
 
+_SSM_KEY_CACHE: dict[str, str] = {}
+
 HttpJsonGetter = Callable[[str, int], tuple[int, str]]
 
 
 def _default_get(url: str, timeout: int = UPSTREAM_TIMEOUT_SECONDS) -> tuple[int, str]:
-    req = urllib.request.Request(url, headers={"User-Agent": "PalaV2-CloudMarket/0.1"})
+    req = urllib.request.Request(url, headers={"User-Agent": "PalaV2-CloudMarket/0.2"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return int(resp.status), resp.read().decode("utf-8", errors="replace")
+
+
+def _resolve_api_key(
+    api_key_override: str | None = None,
+    ssm_client: object | None = None,
+) -> str:
+    if api_key_override is not None:
+        return api_key_override.strip()
+    direct = os.getenv("DATA_GOV_IN_API_KEY", "").strip()
+    if direct:
+        return direct
+    param_name = os.getenv("DATA_GOV_IN_SSM_PARAM", "").strip()
+    if not param_name:
+        return ""
+    if param_name in _SSM_KEY_CACHE:
+        return _SSM_KEY_CACHE[param_name]
+    try:
+        client = ssm_client
+        if client is None:
+            import boto3
+
+            client = boto3.client("ssm")
+        res = client.get_parameter(Name=param_name, WithDecryption=True)
+        val = str((res.get("Parameter") or {}).get("Value") or "").strip()
+        if val:
+            _SSM_KEY_CACHE[param_name] = val
+        return val
+    except Exception:
+        return ""
 
 
 def _parse_positive_float(raw: object) -> float | None:
@@ -158,36 +189,74 @@ def _select_top_crops(records: list[dict]) -> tuple[list[dict], dict | None]:
     return selected, comparable
 
 
+def _build_success_payload(
+    *,
+    records: list[dict],
+    scope: str,
+    requested_district: str | None,
+    http_status: int | None,
+    checked_at: str,
+) -> dict:
+    top, comparable = _select_top_crops(records)
+    return {
+        "commodity": "Mustard",
+        "source_name": "AGMARKNET (data.gov.in)",
+        "official_url": AGMARKNET_PORTAL_URL,
+        "status": "live_records_available",
+        "reason_code": "ok",
+        "api_key_configured": True,
+        "scope": scope,
+        "requested_district": requested_district,
+        "http_status": http_status,
+        "checked_at_utc": checked_at,
+        "prices_retrieved": True,
+        "records": top,
+        "highest_comparable": comparable,
+        "message_en": (
+            f"Showing verified AGMARKNET records for {requested_district}."
+            if scope == "district" and requested_district
+            else "Showing Rajasthan-wide verified AGMARKNET mandi prices."
+        ),
+        "message_hi": (
+            f"{requested_district} के सत्यापित AGMARKNET मंडी भाव।"
+            if scope == "district" and requested_district
+            else "पूरे राजस्थान के सत्यापित AGMARKNET मंडी भाव।"
+        ),
+    }
+
+
+def _missing_key_payload(clean_district: str | None, checked_at: str) -> dict:
+    return {
+        "commodity": "Mustard",
+        "source_name": "AGMARKNET (Ministry of Agriculture & Farmers Welfare)",
+        "official_url": AGMARKNET_PORTAL_URL,
+        "status": "missing_api_key",
+        "reason_code": "missing_api_key",
+        "api_key_configured": False,
+        "scope": "unavailable",
+        "requested_district": clean_district,
+        "http_status": None,
+        "checked_at_utc": checked_at,
+        "prices_retrieved": False,
+        "records": [],
+        "highest_comparable": None,
+        "message_en": "Backend DATA_GOV_IN_API_KEY is not configured.",
+        "message_hi": "बैकएंड सर्वर पर DATA_GOV_IN_API_KEY सेट नहीं है।",
+    }
+
+
 def fetch_market_prices(
     *,
     district: str | None = None,
     getter: HttpJsonGetter = _default_get,
     api_key_override: str | None = None,
+    ssm_client: object | None = None,
 ) -> dict:
     clean_district = (district or "").strip() or None
     checked_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
-    api_key = (
-        api_key_override if api_key_override is not None else os.getenv("DATA_GOV_IN_API_KEY", "")
-    ).strip()
-
+    api_key = _resolve_api_key(api_key_override, ssm_client=ssm_client)
     if not api_key:
-        return {
-            "commodity": "Mustard",
-            "source_name": "AGMARKNET (Ministry of Agriculture & Farmers Welfare)",
-            "official_url": AGMARKNET_PORTAL_URL,
-            "status": "missing_api_key",
-            "reason_code": "missing_api_key",
-            "api_key_configured": False,
-            "scope": "unavailable",
-            "requested_district": clean_district,
-            "http_status": None,
-            "checked_at_utc": checked_at,
-            "prices_retrieved": False,
-            "records": [],
-            "highest_comparable": None,
-            "message_en": "Backend DATA_GOV_IN_API_KEY is not configured.",
-            "message_hi": "बैकएंड सर्वर पर DATA_GOV_IN_API_KEY सेट नहीं है।",
-        }
+        return _missing_key_payload(clean_district, checked_at)
 
     started = time.monotonic()
     try:
@@ -244,32 +313,13 @@ def fetch_market_prices(
                 scope = "rajasthan_wide"
 
         if records:
-            top, comparable = _select_top_crops(records)
-            return {
-                "commodity": "Mustard",
-                "source_name": "AGMARKNET (data.gov.in)",
-                "official_url": AGMARKNET_PORTAL_URL,
-                "status": "live_records_available",
-                "reason_code": "ok",
-                "api_key_configured": True,
-                "scope": scope,
-                "requested_district": clean_district,
-                "http_status": http_status,
-                "checked_at_utc": checked_at,
-                "prices_retrieved": True,
-                "records": top,
-                "highest_comparable": comparable,
-                "message_en": (
-                    f"Showing verified AGMARKNET records for {clean_district}."
-                    if scope == "district" and clean_district
-                    else "Showing Rajasthan-wide verified AGMARKNET mandi prices."
-                ),
-                "message_hi": (
-                    f"{clean_district} के सत्यापित AGMARKNET मंडी भाव।"
-                    if scope == "district" and clean_district
-                    else "पूरे राजस्थान के सत्यापित AGMARKNET मंडी भाव।"
-                ),
-            }
+            return _build_success_payload(
+                records=records,
+                scope=scope,
+                requested_district=clean_district,
+                http_status=http_status,
+                checked_at=checked_at,
+            )
 
         return {
             "commodity": "Mustard",
@@ -326,3 +376,148 @@ def fetch_market_prices(
             "message_en": "AGMARKNET request timed out." if is_to else "Unable to reach AGMARKNET feed.",
             "message_hi": "AGMARKNET अनुरोध का समय समाप्त हो गया।" if is_to else "AGMARKNET से संपर्क नहीं हो सका।",
         }
+
+
+def fetch_rajasthan_market_bundle(
+    *,
+    districts: list[str],
+    getter: HttpJsonGetter = _default_get,
+    api_key_override: str | None = None,
+    ssm_client: object | None = None,
+    budget_seconds: float = 22.0,
+) -> dict[str, dict]:
+    """Bounded worker fetch: query Rajasthan once, slice districts, and query missing within budget."""
+    checked_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    api_key = _resolve_api_key(api_key_override, ssm_client=ssm_client)
+    if not api_key:
+        return {"ALL": _missing_key_payload(None, checked_at)}
+
+    started = time.monotonic()
+    bundle: dict[str, dict] = {}
+    state_records: list[dict] = []
+
+    try:
+        q_state = urllib.parse.urlencode(
+            {
+                "api-key": api_key,
+                "format": "json",
+                "limit": "200",
+                "filters[state]": "Rajasthan",
+            }
+        )
+        http_status, body = getter(f"{DATA_GOV_ENDPOINT}?{q_state}", UPSTREAM_TIMEOUT_SECONDS)
+        if http_status >= 400:
+            raise urllib.error.HTTPError(
+                DATA_GOV_ENDPOINT, http_status, f"HTTP {http_status}", hdrs=None, fp=None
+            )
+        state_records = parse_agmarknet_records(json.loads(body).get("records", []))
+        if state_records:
+            bundle["ALL"] = _build_success_payload(
+                records=state_records,
+                scope="rajasthan_wide",
+                requested_district=None,
+                http_status=http_status,
+                checked_at=checked_at,
+            )
+        else:
+            bundle["ALL"] = {
+                "commodity": "Mustard",
+                "source_name": "AGMARKNET (data.gov.in)",
+                "official_url": AGMARKNET_PORTAL_URL,
+                "status": "no_matching_records",
+                "reason_code": "no_matching_records",
+                "api_key_configured": True,
+                "scope": "unavailable",
+                "requested_district": None,
+                "http_status": http_status,
+                "checked_at_utc": checked_at,
+                "prices_retrieved": False,
+                "records": [],
+                "highest_comparable": None,
+                "message_en": "No dated AGMARKNET crop records matched right now.",
+                "message_hi": "अभी कोई ताज़ा AGMARKNET फसल भाव नहीं मिला।",
+            }
+    except Exception as exc:
+        is_to = isinstance(exc, (TimeoutError, socket.timeout)) or "timed out" in str(exc).lower()
+        bundle["ALL"] = {
+            "commodity": "Mustard",
+            "source_name": "AGMARKNET (data.gov.in)",
+            "official_url": AGMARKNET_PORTAL_URL,
+            "status": "upstream_timeout" if is_to else "upstream_error",
+            "reason_code": "upstream_timeout" if is_to else "upstream_error",
+            "api_key_configured": True,
+            "scope": "unavailable",
+            "requested_district": None,
+            "http_status": getattr(exc, "code", None),
+            "checked_at_utc": checked_at,
+            "prices_retrieved": False,
+            "records": [],
+            "highest_comparable": None,
+            "message_en": "AGMARKNET request timed out." if is_to else "Unable to reach AGMARKNET feed.",
+            "message_hi": "AGMARKNET अनुरोध का समय समाप्त हो गया।" if is_to else "AGMARKNET से संपर्क नहीं हो सका।",
+        }
+        return bundle
+
+    for dist in districts:
+        clean_dist = dist.strip()
+        if not clean_dist:
+            continue
+        matched_in_state = [
+            r for r in state_records if r["district"].strip().lower() == clean_dist.lower()
+        ]
+        if matched_in_state:
+            bundle[clean_dist] = _build_success_payload(
+                records=matched_in_state,
+                scope="district",
+                requested_district=clean_dist,
+                http_status=200,
+                checked_at=checked_at,
+            )
+            continue
+
+        if (time.monotonic() - started) >= budget_seconds:
+            if state_records:
+                bundle[clean_dist] = _build_success_payload(
+                    records=state_records,
+                    scope="rajasthan_wide",
+                    requested_district=clean_dist,
+                    http_status=200,
+                    checked_at=checked_at,
+                )
+            continue
+
+        try:
+            q_dist = urllib.parse.urlencode(
+                {
+                    "api-key": api_key,
+                    "format": "json",
+                    "limit": "100",
+                    "filters[state]": "Rajasthan",
+                    "filters[district]": clean_dist,
+                }
+            )
+            d_status, d_body = getter(f"{DATA_GOV_ENDPOINT}?{q_dist}", 6)
+            if d_status == 200:
+                d_recs = parse_agmarknet_records(json.loads(d_body).get("records", []))
+                if d_recs:
+                    bundle[clean_dist] = _build_success_payload(
+                        records=d_recs,
+                        scope="district",
+                        requested_district=clean_dist,
+                        http_status=d_status,
+                        checked_at=checked_at,
+                    )
+                    continue
+        except Exception:
+            pass
+
+        if state_records:
+            bundle[clean_dist] = _build_success_payload(
+                records=state_records,
+                scope="rajasthan_wide",
+                requested_district=clean_dist,
+                http_status=200,
+                checked_at=checked_at,
+            )
+
+    return bundle
