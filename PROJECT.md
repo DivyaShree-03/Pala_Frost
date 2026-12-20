@@ -1,7 +1,7 @@
 # Pala V2 — Project contract
 
 Confirmed by the project owner on 19 December 2026 (IST).
-Status: Phase 0 foundation and Phase 1B weather ingestion/validation (`T03`, `T06` on Churu WMO 42170) completed on 19 December 2026. Physical-device `T01`, `T02`, `T04`, `T05`, `T07`, `T08`, and `T09` remain `BLOCKED` pending review and implementation approval.
+Status: Phase 0 foundation, Phase 1B preliminary temperature validation (`T03`, preliminary `T06`), and Phase 2 prototype (`T04` assessment engine, `T05` SQLite alert inbox) completed on 20 December 2026. `T06` full acceptance remains `BLOCKED` because December Single Runs use assumed publication delays rather than independently verified publication timestamps. `T01` (physical phone), `T02`, `T07`, `T08`, and `T09` remain `BLOCKED` pending review/evidence.
 
 ## Outcome
 
@@ -20,7 +20,7 @@ Record the actual numerator, denominator, timings, task prompts, and whether tes
 - These are demonstration locations, not verified individual farms; do not imply farm-level precision.
 - Owner reports approximately 36 hours of available effort; actual elapsed time before the deadline is shorter if work begins late on 19 December.
 - Android Studio is installed; target an Android application with English and Hindi support.
-- AWS account suspended. Build an independent frontend and backend locally, without AWS resources or credentials; reserve an integration boundary for future cloud work.
+- AWS account access has been restored (`pala-dev` stack remains untouched), while Pala V2 remains strictly local-only during development with `cloud/` empty and zero AWS deployment or modification.
 - In-app alerts replace Telegram in the farmer's workflow. The V2 alert display must distinguish current assessments from historical replay and labelled testing.
 - Start in a new project directory. Preserve the existing Pala repository and deployment evidence without modifying, deleting, or overwriting either.
 - Use Antigravity for implementation, subject to remaining credits. Prefer small, separately verified changes.

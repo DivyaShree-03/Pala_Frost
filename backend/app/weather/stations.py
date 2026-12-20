@@ -38,6 +38,110 @@ CHURU_STATION = WeatherStation(
     timezone="Asia/Kolkata",
 )
 
+
+@dataclass(frozen=True)
+class PilotLocation:
+    location_id: str
+    name: str
+    district: str
+    latitude: float
+    longitude: float
+    validation_status: str  # "preliminary_temp_only" | "unvalidated"
+    t06_status: str
+    has_historical_demo: bool
+    coverage_note: str
+
+
+PILOT_LOCATIONS: tuple[PilotLocation, ...] = (
+    PilotLocation(
+        location_id=CHURU_STATION.station_id,
+        name="Churu",
+        district="Churu",
+        latitude=CHURU_STATION.latitude,
+        longitude=CHURU_STATION.longitude,
+        validation_status="preliminary_temp_only",
+        t06_status="BLOCKED",
+        has_historical_demo=True,
+        coverage_note=(
+            "Co-located WMO 42170 / GHCNh INM00042170 station. Preliminary temperature validation "
+            "complete (10 Dec Single Runs with assumed publication delays, 19 Jan Previous Runs); "
+            "full T06 remains BLOCKED pending confirmed publication timestamps. Air temperature != field frost."
+        ),
+    ),
+    PilotLocation(
+        location_id="bharatpur_demo",
+        name="Bharatpur",
+        district="Bharatpur",
+        latitude=27.2152,
+        longitude=77.5030,
+        validation_status="unvalidated",
+        t06_status="BLOCKED",
+        has_historical_demo=False,
+        coverage_note=(
+            "Demonstration location only. No 2026 archived WMO/GHCNh series available for Bharatpur; "
+            "Churu validation results must not be assumed to apply here."
+        ),
+    ),
+    PilotLocation(
+        location_id="fatehpur_sikar_demo",
+        name="Fatehpur (Sikar)",
+        district="Sikar",
+        latitude=27.9946,
+        longitude=74.9561,
+        validation_status="unvalidated",
+        t06_status="BLOCKED",
+        has_historical_demo=False,
+        coverage_note=(
+            "Demonstration location only. No public historical station archive for Fatehpur (Sikar); "
+            "Churu validation results must not be assumed to apply here."
+        ),
+    ),
+    PilotLocation(
+        location_id="harsawa_bara_sikar_demo",
+        name="Harsawa Bara (Sikar)",
+        district="Sikar",
+        latitude=27.9168,
+        longitude=74.9851,
+        validation_status="unvalidated",
+        t06_status="BLOCKED",
+        has_historical_demo=False,
+        coverage_note=(
+            "Demonstration location only. No public historical station archive for Harsawa Bara; "
+            "Churu validation results must not be assumed to apply here."
+        ),
+    ),
+    PilotLocation(
+        location_id="jhunjhunu_demo",
+        name="Jhunjhunu",
+        district="Jhunjhunu",
+        latitude=28.1256,
+        longitude=75.3980,
+        validation_status="unvalidated",
+        t06_status="BLOCKED",
+        has_historical_demo=False,
+        coverage_note=(
+            "Demonstration location only. Nearest archived WMO station is Pilani (~29.3 km away); "
+            "local validation not yet executed."
+        ),
+    ),
+    PilotLocation(
+        location_id="nagaur_demo",
+        name="Nagaur",
+        district="Nagaur",
+        latitude=27.2020,
+        longitude=73.7339,
+        validation_status="unvalidated",
+        t06_status="BLOCKED",
+        has_historical_demo=False,
+        coverage_note=(
+            "Demonstration location only. No local historical WMO/GHCNh archive inside Nagaur; "
+            "Churu validation results must not be assumed to apply here."
+        ),
+    ),
+)
+
+PILOT_LOCATION_MAP: dict[str, PilotLocation] = {loc.location_id: loc for loc in PILOT_LOCATIONS}
+
 FORECAST_MODELS: tuple[ForecastModelSpec, ...] = (
     ForecastModelSpec(
         model_id="ecmwf_ifs025",
