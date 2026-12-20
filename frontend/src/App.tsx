@@ -19,8 +19,6 @@ import {
 import { acquireDeviceLocation } from './location';
 import { speakAssessment, stopSpeaking } from './tts';
 
-type AlertModeFilter = 'ALL' | 'REPLAY' | 'TEST';
-
 interface PilotLocation {
   location_id: string;
   name: string;
@@ -182,6 +180,17 @@ function formatTimeShort(iso: string | null): string {
   }
 }
 
+function formatInrPrice(modalPrice: number, unit: string, lang: Lang): string {
+  const formatted = new Intl.NumberFormat('en-IN', {
+    maximumFractionDigits: Number.isInteger(modalPrice) ? 0 : 2,
+  }).format(modalPrice);
+  const lowUnit = unit.toLowerCase();
+  if (lowUnit.includes('quintal')) {
+    return `₹${formatted}/${COPY[lang].marketUnitQuintal}`;
+  }
+  return `₹${formatted}/${unit}`;
+}
+
 export default function App() {
   const apiBaseUrl = getApiBaseUrl();
   const [lang, setLang] = useState<Lang>('en');
@@ -207,7 +216,6 @@ export default function App() {
 
   const [alerts, setAlerts] = useState<InAppAlert[]>([]);
   const [alertsLastCheckedUtc, setAlertsLastCheckedUtc] = useState<string | null>(null);
-  const [alertFilter, setAlertFilter] = useState<AlertModeFilter>('ALL');
   const [alertsNotice, setAlertsNotice] = useState<string | null>(null);
 
   const [insights, setInsights] = useState<InsightsResponse | null>(null);
@@ -228,21 +236,18 @@ export default function App() {
     }
   }, [apiBaseUrl]);
 
-  const loadAlerts = useCallback(
-    async (filter: AlertModeFilter = 'ALL') => {
-      try {
-        const body = await fetchJsonWithTimeout<{ alerts: InAppAlert[] }>(
-          `${apiBaseUrl}/api/alerts?mode=${filter}`,
-          { timeoutMs: 6000 }
-        );
-        setAlerts(body.alerts);
-        setAlertsLastCheckedUtc(new Date().toISOString());
-      } catch {
-        // Offline handled cleanly.
-      }
-    },
-    [apiBaseUrl]
-  );
+  const loadAlerts = useCallback(async () => {
+    try {
+      const body = await fetchJsonWithTimeout<{ alerts: InAppAlert[] }>(
+        `${apiBaseUrl}/api/alerts?mode=ALL`,
+        { timeoutMs: 6000 }
+      );
+      setAlerts(body.alerts);
+      setAlertsLastCheckedUtc(new Date().toISOString());
+    } catch {
+      // Offline handled cleanly.
+    }
+  }, [apiBaseUrl]);
 
   const loadInsights = useCallback(async () => {
     try {
@@ -339,9 +344,9 @@ export default function App() {
 
   useEffect(() => {
     void loadLocations();
-    void loadAlerts(alertFilter);
+    void loadAlerts();
     void loadInsights();
-  }, [alertFilter, loadAlerts, loadInsights, loadLocations]);
+  }, [loadAlerts, loadInsights, loadLocations]);
 
   useEffect(() => {
     if (confirmedLocation?.kind === 'pilot') {
@@ -444,35 +449,38 @@ export default function App() {
   const buildContextualSpeech = (): string => {
     const region = regionDisplayName();
     if (showAlerts) {
-      if (alerts.length === 0) {
-        return `${t.liveStatusDisabled}. ${t.liveStatusExplain}`;
+      if (!confirmedLocation) {
+        return `${t.selectLocationPrompt} ${t.liveUpdateBadge}.`;
       }
-      const first = alerts[0];
-      const msg =
-        first.data_mode === 'REPLAY'
-          ? t.historicalAlertHeadline
-          : first.data_mode === 'TEST'
-            ? t.testAlertHeadline
-            : stateHeadline(first.assessment_state, lang);
-      return `${t.liveStatusDisabled}. ${msg}`;
+      if (confirmedLocation.kind === 'gps_outside' || confirmedLocation.locationId !== 'churu_wmo_42170') {
+        return `${region}. ${t.unsupportedAssessmentTitle}. ${t.liveUpdateBadge}.`;
+      }
+      if (churuLive) {
+        return `${region}. ${stateHeadline(churuLive.assessment.state, lang)}. ${t.liveUpdateBadge}.`;
+      }
+      return `${region}. ${t.liveUpdateBadge}.`;
     }
 
     if (activeTab === 'market') {
       if (market?.prices_retrieved && market.records.length > 0) {
         const top = market.records[0];
         const crop = localizeCropName(top.crop, lang);
-        const unit = lang === 'hi' ? t.unitQuintal : top.unit;
+        const priceSpoken = formatInrPrice(top.modal_price, top.unit, lang);
         return lang === 'hi'
-          ? `${region}। ${crop}, मंडी ${top.mandi}, भाव ${top.modal_price} ${unit}।`
-          : `${region}. ${crop} at ${top.mandi}, modal price ${top.modal_price} ${unit}.`;
+          ? `${region}। मंडी ${top.mandi}, ${crop}, भाव ${priceSpoken}।`
+          : `${region}. ${top.mandi}, ${crop}, modal price ${priceSpoken}.`;
       }
-      return `${region}. ${t.marketUnavailableBody}`;
+      return `${region}. ${lang === 'hi' ? (market?.message_hi ?? t.marketUnavailableBody) : (market?.message_en ?? t.marketUnavailableBody)}`;
     }
 
     if (activeTab === 'insights') {
-      return lang === 'hi'
-        ? 'जनवरी और दिसंबर 2026 में चूरू स्टेशन पर 12 जनवरी को दर्ज तापमान 2.0 डिग्री और ECMWF अनुमान 2.2 डिग्री रहा।'
-        : 'In Churu validation across January and December 2026, January 12 recorded 2.0 degrees Celsius and ECMWF forecast 2.2 degrees.';
+      if (confirmedLocation?.kind === 'pilot' && confirmedLocation.locationId === 'churu_wmo_42170') {
+        return lang === 'hi'
+          ? 'जनवरी और दिसंबर 2026 में चूरू स्टेशन पर 12 जनवरी को दर्ज तापमान 2.0 डिग्री और ECMWF अनुमान 2.2 डिग्री रहा।'
+          : 'In Churu validation across January and December 2026, January 12 recorded 2.0 degrees Celsius and ECMWF forecast 2.2 degrees.';
+      }
+      const locLabel = confirmedLocation ? region : t.noLocationSelected;
+      return `${locLabel}. ${t.researchUnavailableTitle}.`;
     }
 
     if (!confirmedLocation) {
@@ -523,33 +531,6 @@ export default function App() {
     }
   };
 
-  const handleLoadJan12Alert = async () => {
-    setAlertsNotice(null);
-    try {
-      const res = await fetchJsonWithTimeout<{
-        alert_outcome?: { created: boolean; deduplicated: boolean; alert: InAppAlert | null };
-      }>(`${apiBaseUrl}/api/assessment/churu/historical-demo`, { timeoutMs: 8000 });
-      if (res.alert_outcome?.alert) {
-        await loadAlerts(alertFilter);
-      }
-    } catch {
-      setAlertsNotice(t.offlineNotice);
-    }
-  };
-
-  const handleCreateTestAlert = async () => {
-    setAlertsNotice(null);
-    try {
-      await fetchJsonWithTimeout(`${apiBaseUrl}/api/alerts/test-fixture`, {
-        method: 'POST',
-        timeoutMs: 6000,
-      });
-      await loadAlerts(alertFilter);
-    } catch {
-      setAlertsNotice(t.offlineNotice);
-    }
-  };
-
   const handleToggleRead = async (alert: InAppAlert) => {
     try {
       await fetchJsonWithTimeout(`${apiBaseUrl}/api/alerts/${alert.alert_id}/read`, {
@@ -558,14 +539,56 @@ export default function App() {
         body: JSON.stringify({ is_read: !alert.is_read }),
         timeoutMs: 6000,
       });
-      await loadAlerts(alertFilter);
+      await loadAlerts();
     } catch {
       setAlertsNotice(t.offlineNotice);
     }
   };
 
-  const unreadCount = alerts.filter((a) => !a.is_read).length;
-  const nonLiveAlerts = alerts.filter((a) => a.data_mode !== 'LIVE');
+  // Farmer-facing inbox hides developer TEST entries
+  const visibleAlerts = alerts.filter((a) => a.data_mode !== 'TEST');
+  const unreadCount = visibleAlerts.filter((a) => !a.is_read).length;
+
+  const currentForecastCheckUtc = (() => {
+    if (confirmedLocation?.kind === 'gps_outside') {
+      return confirmedLocation.fetchedAtUtc;
+    }
+    if (confirmedLocation?.kind === 'pilot') {
+      if (confirmedLocation.locationId === 'churu_wmo_42170') {
+        return churuLive?.assessment.fetched_at_utc ?? null;
+      }
+      return pilotWeatherCache[confirmedLocation.locationId]?.fetched_at_utc ?? null;
+    }
+    return alertsLastCheckedUtc;
+  })();
+
+  const liveInformationalHeadline = (() => {
+    if (!confirmedLocation) {
+      return t.selectLocationPrompt;
+    }
+    if (confirmedLocation.kind === 'gps_outside') {
+      return t.unsupportedAssessmentTitle;
+    }
+    if (confirmedLocation.locationId !== 'churu_wmo_42170') {
+      return t.unsupportedAssessmentTitle;
+    }
+    if (churuLive) {
+      return stateHeadline(churuLive.assessment.state, lang);
+    }
+    return t.loadingWeather;
+  })();
+
+  const liveInformationalTemp = (() => {
+    if (!confirmedLocation) return null;
+    if (confirmedLocation.kind === 'gps_outside') {
+      return confirmedLocation.currentTempC ?? confirmedLocation.tonightMinC;
+    }
+    if (confirmedLocation.locationId !== 'churu_wmo_42170') {
+      const p = pilotWeatherCache[confirmedLocation.locationId];
+      return p?.current_temperature_c ?? p?.tonight_min_c ?? null;
+    }
+    return churuLive?.current_temperature_c ?? churuLive?.assessment.ecmwf_full_window_min_c ?? null;
+  })();
 
   return (
     <div className="app-shell">
@@ -606,7 +629,7 @@ export default function App() {
             aria-label={t.alertsLabel}
             onClick={() => {
               setShowAlerts((v) => !v);
-              void loadAlerts(alertFilter);
+              void loadAlerts();
             }}
           >
             <svg viewBox="0 0 24 24" className="header-icon" aria-hidden="true">
@@ -643,7 +666,7 @@ export default function App() {
               </button>
             </div>
 
-            {/* Large central status card with bell icon + Listen button */}
+            {/* Central informational weather update card (live warnings disabled; no internal Listen or test controls) */}
             <div className="alert-status-hero">
               <div className="alert-bell-circle" aria-hidden="true">
                 <svg viewBox="0 0 24 24" className="alert-hero-icon">
@@ -653,10 +676,17 @@ export default function App() {
                   />
                 </svg>
               </div>
-              <h2 className="alert-hero-title">{t.liveStatusDisabled}</h2>
-              <p className="muted small" style={{ textAlign: 'center' }}>
-                {t.liveStatusExplain}
-              </p>
+              <span className="pill-mustard">{t.liveUpdateBadge}</span>
+              <h2 className="alert-hero-title">
+                {liveInformationalTemp !== null
+                  ? `${liveInformationalTemp.toFixed(1)}°C · ${liveInformationalHeadline}`
+                  : liveInformationalHeadline}
+              </h2>
+              {confirmedLocation?.kind === 'pilot' &&
+                confirmedLocation.locationId === 'churu_wmo_42170' &&
+                churuLive?.assessment.models_cross_threshold && (
+                  <span className="pill-neutral">{t.uncertaintyBadge}</span>
+                )}
               <div className="alert-meta-grid">
                 <div>
                   <span className="small muted">{t.selectedLocationLabel}: </span>
@@ -665,75 +695,27 @@ export default function App() {
                   </strong>
                 </div>
                 <div>
-                  <span className="small muted">{t.lastCheckedLabel}: </span>
-                  <strong className="small">{formatTimeShort(alertsLastCheckedUtc)}</strong>
-                </div>
-                <div className="small muted">
-                  {churuLive ? t.freshnessAvailable : t.freshnessUnavailable}
+                  <span className="small muted">{t.lastForecastCheckLabel}: </span>
+                  <strong className="small">{formatTimeShort(currentForecastCheckUtc)}</strong>
                 </div>
               </div>
-              <button
-                type="button"
-                className="btn-primary"
-                onClick={() => void handleListen()}
-              >
-                {isSpeaking ? t.stopAudio : t.listen}
-              </button>
             </div>
 
-            {/* Compact past-night / historical / test list */}
+            {/* Compact past-night / historical alert list */}
             <div className="soft-card stack">
               <div className="card-kicker">{t.pastNightAlertsHeading}</div>
-              <div className="chip-row">
-                {(['ALL', 'REPLAY', 'TEST'] as AlertModeFilter[]).map((mode) => (
-                  <button
-                    key={mode}
-                    type="button"
-                    className={`chip-btn ${alertFilter === mode ? 'active' : ''}`}
-                    onClick={() => setAlertFilter(mode)}
-                  >
-                    {mode === 'ALL'
-                      ? t.allFilter
-                      : mode === 'REPLAY'
-                        ? t.historicalFilter
-                        : t.testFilter}
-                  </button>
-                ))}
-              </div>
-              <div className="btn-row">
-                <button
-                  type="button"
-                  className="btn-secondary compact-btn"
-                  onClick={() => void handleLoadJan12Alert()}
-                >
-                  {t.loadJan12Alert}
-                </button>
-                <button
-                  type="button"
-                  className="btn-secondary compact-btn"
-                  onClick={() => void handleCreateTestAlert()}
-                >
-                  {t.createTestAlert}
-                </button>
-              </div>
               {alertsNotice && <p className="note-box small">{alertsNotice}</p>}
-              {nonLiveAlerts.length === 0 ? (
+              {visibleAlerts.length === 0 ? (
                 <p className="muted small">{t.noReplayAlerts}</p>
               ) : (
                 <ul className="alert-list">
-                  {nonLiveAlerts.map((alert) => {
+                  {visibleAlerts.slice(0, 6).map((alert) => {
                     const badge =
-                      alert.data_mode === 'REPLAY'
-                        ? t.badgeHistorical
-                        : alert.data_mode === 'TEST'
-                          ? t.badgeTest
-                          : t.badgeLive;
+                      alert.data_mode === 'REPLAY' ? t.badgeHistorical : t.badgeLive;
                     const headline =
                       alert.data_mode === 'REPLAY'
                         ? t.historicalAlertHeadline
-                        : alert.data_mode === 'TEST'
-                          ? t.testAlertHeadline
-                          : stateHeadline(alert.assessment_state, lang);
+                        : stateHeadline(alert.assessment_state, lang);
                     const locLabel = localizeLocationName(
                       alert.location_id,
                       alert.location_name,
@@ -744,20 +726,20 @@ export default function App() {
                         key={alert.alert_id}
                         className={`alert-entry ${alert.is_read ? 'read' : ''}`}
                       >
-                        <div className="badge-row">
+                        <div className="row-between">
                           <span className="pill-mustard">{badge}</span>
+                          <button
+                            type="button"
+                            className="btn-ghost"
+                            onClick={() => void handleToggleRead(alert)}
+                          >
+                            {alert.is_read ? t.markUnread : t.markRead}
+                          </button>
                         </div>
                         <p className="alert-title">{headline}</p>
                         <p className="small muted">
                           {locLabel} · {alert.night_window_ist}
                         </p>
-                        <button
-                          type="button"
-                          className="btn-ghost align-start"
-                          onClick={() => void handleToggleRead(alert)}
-                        >
-                          {alert.is_read ? t.markUnread : t.markRead}
-                        </button>
                       </li>
                     );
                   })}
@@ -1023,19 +1005,22 @@ export default function App() {
             )}
 
             {activeTab === 'insights' && (
-              <ResearchView lang={lang} insights={insights} />
+              <ResearchView
+                lang={lang}
+                insights={insights}
+                selectedLocationId={
+                  confirmedLocation?.kind === 'pilot' ? confirmedLocation.locationId : null
+                }
+                selectedLocationName={regionDisplayName()}
+                hasSelectedLocation={confirmedLocation !== null}
+              />
             )}
 
             {activeTab === 'market' && (
               <section className="screen-stack" aria-labelledby="market-heading">
-                <div>
-                  <div className="eyebrow">
-                    {regionDisplayName()} · {t.navMarket}
-                  </div>
-                  <h1 id="market-heading" className="page-title">
-                    {t.marketTitle}
-                  </h1>
-                </div>
+                <h1 id="market-heading" className="region-title">
+                  {regionDisplayName()} · {t.navMarket}
+                </h1>
 
                 {marketLoading && <p className="muted">{t.loadingWeather}</p>}
 
@@ -1043,19 +1028,9 @@ export default function App() {
                   <div className="stack">
                     {market.prices_retrieved && market.records.length > 0 ? (
                       <>
-                        <div className="pill-banner">
-                          {market.scope === 'district' && market.requested_district
-                            ? t.marketScopeDistrict(
-                                localizeDistrictName(
-                                  confirmedLocation?.kind === 'pilot'
-                                    ? confirmedLocation.locationId
-                                    : null,
-                                  market.requested_district,
-                                  lang
-                                )
-                              )
-                            : t.marketScopeRajasthan}
-                        </div>
+                        {market.scope !== 'district' && (
+                          <p className="market-scope-note">{t.marketScopeRajasthan}</p>
+                        )}
 
                         {market.highest_comparable && (
                           <div className="note-box small">
@@ -1080,13 +1055,18 @@ export default function App() {
                             <div className="market-card-top">
                               <MustardCropIllustration />
                               <div>
+                                <div className="market-mandi">{rec.mandi}</div>
+                                {rec.district && (
+                                  <div className="small muted">
+                                    {localizeDistrictName(null, rec.district, lang)}
+                                  </div>
+                                )}
                                 <div className="market-crop">
                                   {localizeCropName(rec.crop, lang)}
                                 </div>
-                                <div className="small muted">{rec.mandi}</div>
                               </div>
                               <div className="market-price">
-                                {rec.modal_price} {lang === 'hi' ? t.unitQuintal : rec.unit}
+                                {formatInrPrice(rec.modal_price, rec.unit, lang)}
                               </div>
                             </div>
                             {rec.is_highest_comparable && (

@@ -40,9 +40,47 @@ export function localizeLocationName(locationId: string | null, enName: string, 
   return enName;
 }
 
+const DISTRICT_HI: Record<string, string> = {
+  churu: 'चूरू',
+  bharatpur: 'भरतपुर',
+  sikar: 'सीकर',
+  jhunjhunu: 'झुंझुनू',
+  jhunjhunun: 'झुंझुनू',
+  nagaur: 'नागौर',
+  jaipur: 'जयपुर',
+  bikaner: 'बीकानेर',
+  alwar: 'अलवर',
+  ajmer: 'अजमेर',
+  jodhpur: 'जोधपुर',
+  kota: 'कोटा',
+  ganganagar: 'श्रीगंगानगर',
+  hanumangarh: 'हनुमानगढ़',
+  tonk: 'टोंक',
+  barmer: 'बाड़मेर',
+  pali: 'पाली',
+  dausa: 'दौसा',
+  karauli: 'करौली',
+  dholpur: 'धौलपुर',
+  bhilwara: 'भीलवाड़ा',
+  udaipur: 'उदयपुर',
+  jaisalmer: 'जैसलमेर',
+  jalore: 'जालौर',
+  sirohi: 'सिरोही',
+  bundi: 'बूंदी',
+  baran: 'बारां',
+  jhalawar: 'झालावाड़',
+  chittorgarh: 'चित्तौड़गढ़',
+};
+
 export function localizeDistrictName(locationId: string | null, enDistrict: string, lang: Lang): string {
-  if (lang === 'hi' && locationId && LOCATION_HI[locationId]) {
-    return LOCATION_HI[locationId].district;
+  if (lang === 'hi') {
+    if (locationId && LOCATION_HI[locationId]) {
+      return LOCATION_HI[locationId].district;
+    }
+    const key = enDistrict.trim().toLowerCase();
+    if (DISTRICT_HI[key]) {
+      return DISTRICT_HI[key];
+    }
   }
   return enDistrict;
 }
@@ -128,10 +166,14 @@ export const COPY = {
     englishVoiceMissing: 'English Text-to-Speech voice is unavailable on this device.',
 
     // Screen 3: Research / Insights
-    researchEyebrow: 'RESEARCH',
-    researchHeading: 'How we assess cold conditions',
-    researchSubheading: 'Verified Churu station evidence across January and December 2026',
     researchEmpty: 'Historical validation summary is not loaded locally yet.',
+    researchUnavailableTitle: 'Historical validation unavailable',
+    researchUnavailableBody: (name: string) =>
+      `No verified weather-station archive is available for ${name}. Churu station validation must not be assumed to apply here.`,
+    researchNoLocationBody:
+      'Historical station validation is available only for Churu (WMO 42170). Select a location on Home or view the Churu case study below.',
+    viewChuruCaseStudy: 'View Churu research case study (WMO 42170)',
+    churuCaseHeading: 'Churu (WMO 42170) · Case Study',
     jan12CompareTitle: 'Churu Jan 12 Cold-Night Case',
     observedLabel: 'Observed (GHCNh)',
     ecmwfLabel: 'ECMWF Forecast',
@@ -154,7 +196,8 @@ export const COPY = {
     marketComparableNote: (crop: string, variety: string, grade: string, dateStr: string, mandi: string, price: number, unit: string, count: number) =>
       `Highest reported modal price across ${count} markets for ${crop} (${variety}, ${grade}, ${dateStr}): ${mandi} at ${price} ${unit}. Not a guaranteed selling price.`,
     marketScopeDistrict: (d: string) => `District records: ${d}, Rajasthan`,
-    marketScopeRajasthan: 'Rajasthan-wide AGMARKNET records (district data unavailable)',
+    marketScopeRajasthan: 'Showing Rajasthan-wide AGMARKNET prices (local district records unavailable)',
+    marketUnitQuintal: 'quintal',
     marketUnavailableTitle: 'Live mandi prices currently unavailable',
     marketUnavailableBody:
       'Genuine dated AGMARKNET records are unavailable right now. Open the official portal below; no prices are invented.',
@@ -173,29 +216,19 @@ export const COPY = {
 
     // Screen 5: Alerts
     alertsTitle: 'Alerts',
-    liveStatusDisabled: 'Live warnings not enabled',
-    liveStatusExplain:
-      'Actionable live frost alerts are disabled until full pre-cutoff and field validation is complete. Check Home and IMD advisories daily.',
-    selectedLocationLabel: 'Selected location',
-    noLocationSelected: 'None selected',
-    lastCheckedLabel: 'Last checked',
-    freshnessAvailable: 'Freshness: live forecast loaded',
-    freshnessUnavailable: 'Freshness: no live forecast loaded yet',
-    pastNightAlertsHeading: 'Past-Night & Test Entries',
-    noReplayAlerts: 'No historical or test entries recorded yet.',
-    loadJan12Alert: 'Load Jan 12 Historical Entry',
-    createTestAlert: 'Add Test Entry',
+    liveUpdateBadge: 'Informational update · Live warnings disabled',
+    selectedLocationLabel: 'Location',
+    noLocationSelected: 'No location selected',
+    lastForecastCheckLabel: 'Last forecast check',
+    selectLocationPrompt: 'Select your location on Home to check live updates.',
+    pastNightAlertsHeading: 'Past-Night Alerts',
+    noReplayAlerts: 'No past-night alerts recorded.',
     markRead: 'Mark read',
     markUnread: 'Mark unread',
     badgeHistorical: 'HISTORICAL · NON-ACTIONABLE',
-    badgeTest: 'TEST · NON-ACTIONABLE',
-    badgeLive: 'LIVE',
+    badgeLive: 'INFORMATIONAL',
     backBtn: 'Back',
-    allFilter: 'All',
-    historicalFilter: 'Historical',
-    testFilter: 'Test',
-    historicalAlertHeadline: 'Churu Jan 12, 2026 — Cold night signal (models disagreed)',
-    testAlertHeadline: 'Test inbox verification entry',
+    historicalAlertHeadline: 'Churu Jan 12, 2026 — Cold night signal',
   },
   hi: {
     brand: 'पाला',
@@ -265,10 +298,14 @@ export const COPY = {
     englishVoiceMissing: 'इस फ़ोन पर अंग्रेज़ी आवाज़ (TTS) उपलब्ध नहीं है।',
 
     // Screen 3: Research / Insights
-    researchEyebrow: 'शोध',
-    researchHeading: 'ठंड का अंदाज़ा कैसे लगता है',
-    researchSubheading: 'जनवरी और दिसंबर 2026 में चूरू स्टेशन का सत्यापित डेटा',
     researchEmpty: 'ऐतिहासिक सत्यापन रिपोर्ट अभी स्थानीय रूप से लोड नहीं है।',
+    researchUnavailableTitle: 'ऐतिहासिक सत्यापन उपलब्ध नहीं',
+    researchUnavailableBody: (name: string) =>
+      `${name} के लिए कोई सत्यापित मौसम केंद्र अभिलेख उपलब्ध नहीं है। चूरू के परिणाम यहां लागू नहीं माने जा सकते।`,
+    researchNoLocationBody:
+      'ऐतिहासिक मौसम सत्यापन केवल चूरू (WMO 42170) के लिए उपलब्ध है। होम पर स्थान चुनें या नीचे चूरू केस स्टडी देखें।',
+    viewChuruCaseStudy: 'चूरू शोध केस स्टडी देखें (WMO 42170)',
+    churuCaseHeading: 'चूरू (WMO 42170) · केस स्टडी',
     jan12CompareTitle: 'चूरू 12 जनवरी की ठंडी रात',
     observedLabel: 'दर्ज तापमान',
     ecmwfLabel: 'ECMWF अनुमान',
@@ -291,7 +328,8 @@ export const COPY = {
     marketComparableNote: (crop: string, variety: string, grade: string, dateStr: string, mandi: string, price: number, unit: string, count: number) =>
       `${count} मंडियों में ${crop} (${variety}, ${grade}, ${dateStr}) का सर्वाधिक दर्ज मोडल भाव: ${mandi} में ${price} ${unit}। यह निश्चित बिक्री मूल्य नहीं है।`,
     marketScopeDistrict: (d: string) => `ज़िला मंडी भाव: ${d}, राजस्थान`,
-    marketScopeRajasthan: 'पूरे राजस्थान के मंडी भाव (ज़िले का डेटा उपलब्ध नहीं)',
+    marketScopeRajasthan: 'पूरे राजस्थान के AGMARKNET भाव दिखाए गए हैं (स्थानीय ज़िला डेटा अनुपलब्ध)',
+    marketUnitQuintal: 'क्विंटल',
     marketUnavailableTitle: 'लाइव मंडी भाव अभी उपलब्ध नहीं हैं',
     marketUnavailableBody:
       'आधिकारिक डेटा फ़ीड से ताज़ा भाव अभी प्राप्त नहीं हुए। कोई नकली भाव नहीं दिखाया गया है; नीचे आधिकारिक पोर्टल खोलें।',
@@ -310,29 +348,19 @@ export const COPY = {
 
     // Screen 5: Alerts
     alertsTitle: 'चेतावनी',
-    liveStatusDisabled: 'लाइव चेतावनी अभी सक्रिय नहीं है',
-    liveStatusExplain:
-      'पूर्ण सत्यापन पूरा होने तक लाइव पाला चेतावनी बंद रखी गई है। रोज़ होम स्क्रीन और आधिकारिक मौसम सलाह देखें।',
-    selectedLocationLabel: 'चुना गया क्षेत्र',
-    noLocationSelected: 'कोई क्षेत्र नहीं चुना',
-    lastCheckedLabel: 'अंतिम जांच',
-    freshnessAvailable: 'डेटा स्थिति: लाइव पूर्वानुमान लोड है',
-    freshnessUnavailable: 'डेटा स्थिति: अभी लाइव पूर्वानुमान लोड नहीं',
-    pastNightAlertsHeading: 'पिछली रात और परीक्षण संदेश',
-    noReplayAlerts: 'अभी कोई पुराना या परीक्षण संदेश नहीं है।',
-    loadJan12Alert: '12 जनवरी उदाहरण जोड़ें',
-    createTestAlert: 'परीक्षण संदेश जोड़ें',
+    liveUpdateBadge: 'सूचनात्मक अपडेट · लाइव चेतावनी बंद है',
+    selectedLocationLabel: 'स्थान',
+    noLocationSelected: 'कोई स्थान नहीं चुना',
+    lastForecastCheckLabel: 'अंतिम पूर्वानुमान जांच',
+    selectLocationPrompt: 'लाइव अपडेट देखने के लिए होम पर अपना क्षेत्र चुनें।',
+    pastNightAlertsHeading: 'पिछली रात की सूचनाएं',
+    noReplayAlerts: 'पिछली रात का कोई संदेश दर्ज नहीं है।',
     markRead: 'पढ़ा गया',
     markUnread: 'अपठित करें',
     badgeHistorical: 'पुराना उदाहरण · गैर-कार्रवाई',
-    badgeTest: 'परीक्षण · गैर-कार्रवाई',
-    badgeLive: 'लाइव',
+    badgeLive: 'सूचनात्मक',
     backBtn: 'वापस',
-    allFilter: 'सभी',
-    historicalFilter: 'पुराने',
-    testFilter: 'परीक्षण',
-    historicalAlertHeadline: 'चूरू 12 जनवरी 2026 — ठंडी रात का संकेत (मॉडलों में मतभेद)',
-    testAlertHeadline: 'परीक्षण इनबॉक्स संदेश',
+    historicalAlertHeadline: 'चूरू 12 जनवरी 2026 — ठंडी रात का संकेत',
   },
 } as const;
 

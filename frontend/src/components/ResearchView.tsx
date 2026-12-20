@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { COPY, type Lang } from '../i18n';
 import { TempComparisonChart, type ComparisonRow } from './TempComparisonChart';
 
@@ -38,16 +39,68 @@ export interface InsightsResponse {
 interface Props {
   lang: Lang;
   insights: InsightsResponse | null;
+  selectedLocationId: string | null;
+  selectedLocationName: string;
+  hasSelectedLocation: boolean;
 }
 
-export function ResearchView({ lang, insights }: Props) {
+export function ResearchView({
+  lang,
+  insights,
+  selectedLocationId,
+  selectedLocationName,
+  hasSelectedLocation,
+}: Props) {
   const t = COPY[lang];
+  const isChuruSelected = selectedLocationId === 'churu_wmo_42170';
+  const [showChuruCaseStudy, setShowChuruCaseStudy] = useState(false);
+
+  useEffect(() => {
+    setShowChuruCaseStudy(false);
+  }, [selectedLocationId, selectedLocationName]);
+
+  const strategyLabel = (id: string, fallback: string) => {
+    if (lang !== 'hi') return fallback;
+    if (id === 'ecmwf_ifs025') return 'ECMWF मॉडल';
+    if (id === 'ensemble_median') return '7-मॉडल मध्यमान';
+    if (id === 'persistence') return 'पिछली रात आधार';
+    return fallback;
+  };
+
+  if (!isChuruSelected && !showChuruCaseStudy) {
+    return (
+      <section className="screen-stack" aria-labelledby="research-heading">
+        <h1 id="research-heading" className="region-title">
+          {hasSelectedLocation ? selectedLocationName : t.noLocationSelected} · {t.navInsights}
+        </h1>
+
+        <div className="soft-card stack">
+          <h2 className="assessment-headline">{t.researchUnavailableTitle}</h2>
+          <p className="muted small">
+            {hasSelectedLocation
+              ? t.researchUnavailableBody(selectedLocationName)
+              : t.researchNoLocationBody}
+          </p>
+          {insights?.available && insights.report && (
+            <button
+              type="button"
+              className="btn-secondary align-start"
+              onClick={() => setShowChuruCaseStudy(true)}
+            >
+              {t.viewChuruCaseStudy}
+            </button>
+          )}
+        </div>
+      </section>
+    );
+  }
 
   if (!insights || !insights.available || !insights.report) {
     return (
-      <section className="screen-stack">
-        <div className="eyebrow">{t.researchEyebrow}</div>
-        <h1 className="research-heading">{t.researchHeading}</h1>
+      <section className="screen-stack" aria-labelledby="research-heading">
+        <h1 id="research-heading" className="region-title">
+          {t.churuCaseHeading}
+        </h1>
         <div className="soft-card">
           <p className="muted">{t.researchEmpty}</p>
         </div>
@@ -59,23 +112,26 @@ export function ResearchView({ lang, insights }: Props) {
   const dec = insights.report.december_single_runs;
   const keyIds = new Set(['ecmwf_ifs025', 'ensemble_median', 'persistence']);
 
-  const strategyLabel = (id: string, fallback: string) => {
-    if (lang !== 'hi') return fallback;
-    if (id === 'ecmwf_ifs025') return 'ECMWF मॉडल';
-    if (id === 'ensemble_median') return '7-मॉडल मध्यमान';
-    if (id === 'persistence') return 'पिछली रात आधार';
-    return fallback;
-  };
-
   return (
-    <section className="screen-stack">
-      <div>
-        <div className="eyebrow">{t.researchEyebrow}</div>
-        <h1 className="research-heading">{t.researchHeading}</h1>
-        <p className="research-subheading">{t.researchSubheading}</p>
+    <section className="screen-stack" aria-labelledby="research-heading">
+      <div className="row-between">
+        <h1 id="research-heading" className="region-title">
+          {isChuruSelected
+            ? `${selectedLocationName} · ${t.navInsights}`
+            : t.churuCaseHeading}
+        </h1>
+        {!isChuruSelected && showChuruCaseStudy && (
+          <button
+            type="button"
+            className="btn-ghost"
+            onClick={() => setShowChuruCaseStudy(false)}
+          >
+            {t.backBtn}
+          </button>
+        )}
       </div>
 
-      {/* Observed vs Predicted Summary (Churu Jan 12 case moved from Home into Insights) */}
+      {/* Observed vs Predicted Summary (Churu WMO 42170 only) */}
       <div className="soft-card">
         <div className="card-kicker">{t.jan12CompareTitle}</div>
         <div className="compare-pair">

@@ -200,6 +200,11 @@ def main() -> int:
 
             # 2. Selected Location Home (Churu live weather + assessment)
             xml_2 = dump_ui_xml(serial)
+            for _ in range(5):
+                if "Fetching live weather" not in xml_2 and ("Current" in xml_2 or "forecast minimum" in xml_2):
+                    break
+                time.sleep(2.0)
+                xml_2 = dump_ui_xml(serial)
             screencap(serial, SHOT_DIR / "02_selected_location_home.png")
             print("2. Selected location home captured, bytes=", len(xml_2), "has current:", "Current" in xml_2)
 
@@ -224,33 +229,63 @@ def main() -> int:
             screencap(serial, SHOT_DIR / "04_research.png")
             print("4. Research captured")
 
-            # 5. Market (verify honest status + Retry button)
+            # 5. Market (with live AGMARKNET key from backend/.env if configured)
             xml_4 = dump_ui_xml(serial)
-            tap_match(serial, xml_4, text_contains="Market", wait_s=3.5)
+            tap_match(serial, xml_4, text_contains="Market", wait_s=4.5)
             xml_5 = dump_ui_xml(serial)
+            has_live_inr = "₹" in xml_5
             has_retry = "Retry" in xml_5
             if has_retry:
-                tap_match(serial, xml_5, exact_text="Retry", wait_s=2.0)
+                tap_match(serial, xml_5, exact_text="Retry", wait_s=2.5)
                 xml_5 = dump_ui_xml(serial)
             screencap(serial, SHOT_DIR / "05_market.png")
-            print("5. Market captured, retry_visible=", has_retry, "status len=", len(xml_5))
+            print("5. Market captured, live_inr=", has_live_inr, "retry_visible=", has_retry, "status len=", len(xml_5))
 
             # 6. Alerts (opened via header Alert Bell)
             tapped_bell = tap_match(serial, xml_5, content_desc="Alerts", wait_s=2.5)
             xml_6 = dump_ui_xml(serial)
-            tap_match(serial, xml_6, text_contains="Listen", wait_s=1.5)
+            no_dev_buttons = ("Load Jan 12" not in xml_6) and ("Add Test Entry" not in xml_6)
+            # Tap central Listen button while on Alerts
+            tap_match(serial, xml_6, exact_text="Listen", wait_s=1.5)
             screencap(serial, SHOT_DIR / "06_alerts.png")
-            print("6. Alerts captured, bell=", tapped_bell, "live disabled shown=", "Live warnings not enabled" in xml_6)
+            print(
+                "6. Alerts captured, bell=", tapped_bell,
+                "informational_shown=", "Informational update" in xml_6,
+                "no_dev_buttons=", no_dev_buttons,
+            )
 
-            # 7. Test unsupported GPS location (Delhi: 28.6139N, 77.2090E)
+            # 7. Switch manually to Harsawa Bara -> verify Home, Research (unavailable + Churu case link), Market, Alerts
             xml_6_post = dump_ui_xml(serial)
             tapped_home = tap_match(serial, xml_6_post, exact_text="Home", wait_s=2.0)
             xml_home_again = dump_ui_xml(serial)
             tapped_change = tap_match(serial, xml_home_again, exact_text="Change location", wait_s=2.0)
-            set_geo_fix(serial, 77.2090, 28.6139)
-            set_geo_fix(serial, 77.2090, 28.6139)
             xml_reset = dump_ui_xml(serial)
-            tapped_use_delhi = tap_match(serial, xml_reset, exact_text="Use my location", wait_s=3.0)
+            # Select Harsawa Bara from manual dropdown
+            tap_match(serial, xml_reset, text_contains="Choose a Rajasthan area", wait_s=1.5)
+            xml_dropdown = dump_ui_xml(serial)
+            tapped_hb = tap_match(serial, xml_dropdown, exact_text="Harsawa Bara", wait_s=4.5)
+            xml_hb_home = dump_ui_xml(serial)
+            print(
+                "7a. Harsawa Bara Home:",
+                "selected=", tapped_hb,
+                "unavailable_shown=", "Frost assessment unavailable" in xml_hb_home,
+            )
+
+            # Insights for Harsawa Bara -> honest unavailable + optional Churu link
+            tap_match(serial, xml_hb_home, exact_text="Insights", wait_s=2.0)
+            xml_hb_research = dump_ui_xml(serial)
+            screencap(serial, SHOT_DIR / "08_harsawa_research.png")
+            has_case_link = "View Churu research case study" in xml_hb_research
+            print("7b. Harsawa Bara Research:", "unavail=", "Historical validation unavailable" in xml_hb_research, "churu_link=", has_case_link)
+
+            # Test unsupported GPS location (Delhi: 28.6139N, 77.2090E)
+            tap_match(serial, xml_hb_research, exact_text="Home", wait_s=1.5)
+            xml_hb_back = dump_ui_xml(serial)
+            tap_match(serial, xml_hb_back, exact_text="Change location", wait_s=1.5)
+            set_geo_fix(serial, 77.2090, 28.6139)
+            set_geo_fix(serial, 77.2090, 28.6139)
+            xml_reset_delhi = dump_ui_xml(serial)
+            tapped_use_delhi = tap_match(serial, xml_reset_delhi, exact_text="Use my location", wait_s=3.0)
             xml_unsupported = dump_ui_xml(serial)
             for _ in range(5):
                 if "Checking GPS" not in xml_unsupported:
@@ -259,7 +294,7 @@ def main() -> int:
                 xml_unsupported = dump_ui_xml(serial)
             screencap(serial, SHOT_DIR / "07_unsupported_gps_weather.png")
             print(
-                "7. Unsupported GPS weather captured:",
+                "8. Unsupported GPS weather captured:",
                 "home=", tapped_home,
                 "change=", tapped_change,
                 "use_delhi=", tapped_use_delhi,
