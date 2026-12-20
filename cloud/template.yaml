@@ -278,9 +278,9 @@ Resources:
     Type: AWS::Scheduler::Schedule
     Properties:
       Name: !Sub '${AWS::StackName}-nightly-weather'
-      Description: Disabled-by-default nightly Churu weather screening schedule.
+      Description: Churu weather screening schedule at 00:30, 08:30, and 16:30 IST.
       State: !Ref ScheduleState
-      ScheduleExpression: cron(30 17 * * ? *)
+      ScheduleExpression: cron(30 0,8,16 * * ? *)
       ScheduleExpressionTimezone: Asia/Kolkata
       FlexibleTimeWindow:
         Mode: 'OFF'

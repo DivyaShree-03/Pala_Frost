@@ -357,7 +357,14 @@ def handle_api_request(
                 ScanIndexForward=False,
                 Limit=15,
             )
-            alerts.extend(_from_dynamodb(item) for item in res.get("Items", []))
+            for raw_item in res.get("Items", []):
+                clean_item = _from_dynamodb(raw_item)
+                if clean_item.get("assessment_state") in (
+                    "COLD_SIGNAL_STRONG_AGREEMENT",
+                    "COLD_SIGNAL_WITH_DISAGREEMENT",
+                    "POSSIBLE_COLD_SPLIT_MODELS",
+                ):
+                    alerts.append(clean_item)
         return _json_response(200, {"mode_filter": mode, "count": len(alerts), "alerts": alerts})
 
     return _json_response(404, {"detail": "Not found"})

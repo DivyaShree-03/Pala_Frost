@@ -17,6 +17,13 @@ import {
   type Lang,
 } from './i18n';
 import { acquireDeviceLocation } from './location';
+import {
+  consumePendingOpenAlertsFlag,
+  getBackgroundAlertsStatus,
+  setBackgroundAlertsEnabled,
+  subscribeOpenAlerts,
+  syncBackgroundAlertPreferences,
+} from './notifications';
 import { speakAssessment, stopSpeaking } from './tts';
 
 interface PilotLocation {
@@ -190,6 +197,52 @@ function saveAlertReadMap(next: Record<string, boolean>): void {
   }
 }
 
+function loadSavedLang(): Lang {
+  try {
+    const raw = window.localStorage.getItem('pala.v2.lang');
+    return raw === 'hi' ? 'hi' : 'en';
+  } catch {
+    return 'en';
+  }
+}
+
+function loadSavedLocation(): ConfirmedLocation | null {
+  try {
+    const raw = window.localStorage.getItem('pala.v2.confirmed_location');
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object') return null;
+    const obj = parsed as Record<string, unknown>;
+    if (obj.kind === 'pilot' && typeof obj.locationId === 'string' && obj.locationId) {
+      return { kind: 'pilot', locationId: obj.locationId };
+    }
+    if (obj.kind === 'gps_outside' && typeof obj.areaLabel === 'string') {
+      return {
+        kind: 'gps_outside',
+        areaLabel: obj.areaLabel,
+        currentTempC: typeof obj.currentTempC === 'number' ? obj.currentTempC : null,
+        tonightMinC: typeof obj.tonightMinC === 'number' ? obj.tonightMinC : null,
+        fetchedAtUtc: typeof obj.fetchedAtUtc === 'string' ? obj.fetchedAtUtc : null,
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function savePrivateLocation(loc: ConfirmedLocation | null): void {
+  try {
+    if (!loc) {
+      window.localStorage.removeItem('pala.v2.confirmed_location');
+    } else {
+      window.localStorage.setItem('pala.v2.confirmed_location', JSON.stringify(loc));
+    }
+  } catch {
+    // Ignore storage errors cleanly.
+  }
+}
+
 function formatTimeShort(iso: string | null): string {
   if (!iso) return '--';
   try {
@@ -212,12 +265,17 @@ function formatInrPrice(modalPrice: number, unit: string, lang: Lang): string {
 
 export default function App() {
   const apiBaseUrl = getApiBaseUrl();
-  const [lang, setLang] = useState<Lang>('en');
+  const [lang, setLang] = useState<Lang>(() => loadSavedLang());
   const [activeTab, setActiveTab] = useState<PrimaryTab>('home');
   const [showAlerts, setShowAlerts] = useState<boolean>(false);
 
   const [locations, setLocations] = useState<PilotLocation[]>([]);
-  const [confirmedLocation, setConfirmedLocation] = useState<ConfirmedLocation | null>(null);
+  const [confirmedLocation, setConfirmedLocation] = useState<ConfirmedLocation | null>(() =>
+    loadSavedLocation()
+  );
+  const [notifEnabled, setNotifEnabled] = useState<boolean>(false);
+  const [notifDeniedMsg, setNotifDeniedMsg] = useState<string | null>(null);
+  const [notifBusy, setNotifBusy] = useState<boolean>(false);
 
   const [gpsPendingSuggestion, setGpsPendingSuggestion] = useState<GpsWeatherResponse | null>(null);
   const [gpsErrorMsg, setGpsErrorMsg] = useState<string | null>(null);
@@ -367,7 +425,40 @@ export default function App() {
     void loadLocations();
     void loadAlerts();
     void loadInsights();
+    void getBackgroundAlertsStatus().then((st) => {
+      if (st) setNotifEnabled(st.enabled);
+    });
+    void consumePendingOpenAlertsFlag().then((shouldOpen) => {
+      if (shouldOpen) {
+        setShowAlerts(true);
+        void loadAlerts();
+      }
+    });
+    let listenerHandle: { remove: () => Promise<void> } | null = null;
+    void subscribeOpenAlerts(() => {
+      setShowAlerts(true);
+      void loadAlerts();
+    }).then((h) => {
+      listenerHandle = h;
+    });
+    return () => {
+      void listenerHandle?.remove();
+    };
   }, [loadAlerts, loadInsights, loadLocations]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('pala.v2.lang', lang);
+    } catch {
+      // Ignore storage errors cleanly.
+    }
+  }, [lang]);
+
+  useEffect(() => {
+    savePrivateLocation(confirmedLocation);
+    const pilotId = confirmedLocation?.kind === 'pilot' ? confirmedLocation.locationId : '';
+    void syncBackgroundAlertPreferences(pilotId, lang, apiBaseUrl);
+  }, [apiBaseUrl, confirmedLocation, lang]);
 
   useEffect(() => {
     if (confirmedLocation?.kind === 'pilot') {
@@ -572,6 +663,23 @@ export default function App() {
     }
   };
 
+  const handleToggleBackgroundAlerts = async () => {
+    setNotifDeniedMsg(null);
+    setNotifBusy(true);
+    const nextWant = !notifEnabled;
+    const st = await setBackgroundAlertsEnabled(nextWant);
+    setNotifBusy(false);
+    if (!st) {
+      // Web / browser fallback: store preference locally while WorkManager runs on Android
+      setNotifEnabled(nextWant);
+      return;
+    }
+    setNotifEnabled(st.enabled);
+    if (st.permissionDenied) {
+      setNotifDeniedMsg(t.notifPermissionDenied);
+    }
+  };
+
   // Farmer-facing inbox hides developer TEST entries and overlays private on-device read status
   const visibleAlerts = alerts
     .filter((a) => a.data_mode !== 'TEST')
@@ -731,6 +839,24 @@ export default function App() {
                   <strong className="small">{formatTimeShort(currentForecastCheckUtc)}</strong>
                 </div>
               </div>
+              <div className="row-between" style={{ width: '100%' }}>
+                <span className="small muted">{t.coldAlertToggleLabel}</span>
+                <button
+                  type="button"
+                  className={`chip-btn ${notifEnabled ? 'active' : ''}`}
+                  disabled={notifBusy}
+                  onClick={() => void handleToggleBackgroundAlerts()}
+                >
+                  {notifEnabled ? t.toggleOn : t.toggleOff}
+                </button>
+              </div>
+              <p className="small muted" style={{ margin: 0, textAlign: 'center' }}>
+                {confirmedLocation?.kind === 'pilot' &&
+                confirmedLocation.locationId === 'churu_wmo_42170'
+                  ? t.notifScopeChuru
+                  : t.notifScopeOther}
+              </p>
+              {notifDeniedMsg && <p className="note-box small">{notifDeniedMsg}</p>}
             </div>
 
             {/* Compact past-night / historical alert list */}

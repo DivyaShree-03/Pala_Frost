@@ -229,6 +229,12 @@ export const COPY = {
     badgeLive: 'INFORMATIONAL',
     backBtn: 'Back',
     historicalAlertHeadline: 'Churu Jan 12, 2026 — Cold night signal',
+    coldAlertToggleLabel: 'Cold-night alerts',
+    toggleOn: 'On',
+    toggleOff: 'Off',
+    notifScopeChuru: 'Background checks run for Churu cold signals.',
+    notifScopeOther: 'Alerts apply only when Churu is confirmed.',
+    notifPermissionDenied: 'Notification permission was denied. Enable it in Android Settings.',
   },
   hi: {
     brand: 'पाला',
@@ -361,6 +367,12 @@ export const COPY = {
     badgeLive: 'सूचनात्मक',
     backBtn: 'वापस',
     historicalAlertHeadline: 'चूरू 12 जनवरी 2026 — ठंडी रात का संकेत',
+    coldAlertToggleLabel: 'ठंड की सूचनाएं',
+    toggleOn: 'चालू',
+    toggleOff: 'बंद',
+    notifScopeChuru: 'चूरू के लिए ठंडी रात की बैकग्राउंड जांच सक्रिय है।',
+    notifScopeOther: 'सूचनाएं केवल चूरू चुनने पर सक्रिय होती हैं।',
+    notifPermissionDenied: 'सूचना अनुमति अस्वीकृत हुई। कृपया फ़ोन सेटिंग्स से अनुमति दें।',
   },
 } as const;
 

@@ -252,25 +252,91 @@ def main() -> int:
             screencap(serial, SHOT_DIR / "05_market.png")
             print("5. Market captured, live_inr=", has_live_inr, "retry_visible=", has_retry, "status len=", len(xml_5))
 
-            # 6. Alerts (opened via header Alert Bell)
+            # 6. Alerts (opened via header Alert Bell) + WorkManager Opt-In + Notification Permission Deny/Allow
             tapped_bell = tap_match(serial, xml_5, content_desc="Alerts", wait_s=2.5)
             xml_6 = dump_ui_xml(serial)
             no_dev_buttons = ("Load Jan 12" not in xml_6) and ("Add Test Entry" not in xml_6)
+
+            # Test POST_NOTIFICATIONS permission denial -> toggle stays Off -> grant -> WorkManager scheduled
+            notif_denied_shown = False
+            notif_enabled_ok = False
+            if tap_match(serial, xml_6, exact_text="Off", wait_s=2.0):
+                xml_np1 = dump_ui_xml(serial)
+                tap_match(
+                    serial,
+                    xml_np1,
+                    resource_id="com.android.permissioncontroller:id/permission_deny_button",
+                    text_contains="Don",
+                    wait_s=2.0,
+                )
+                xml_after_np_deny = dump_ui_xml(serial)
+                notif_denied_shown = "denied" in xml_after_np_deny.lower()
+                if tap_match(serial, xml_after_np_deny, exact_text="Off", wait_s=2.0):
+                    xml_np2 = dump_ui_xml(serial)
+                    tap_match(
+                        serial,
+                        xml_np2,
+                        resource_id="com.android.permissioncontroller:id/permission_allow_button",
+                        text_contains="Allow",
+                        wait_s=2.5,
+                    )
+                    xml_after_np_allow = dump_ui_xml(serial)
+                    notif_enabled_ok = ">On<" in xml_after_np_allow or 'text="On"' in xml_after_np_allow
+
+            jobs_out = adb_run(serial, "shell", "dumpsys", "jobscheduler", check=False).stdout
+            wm_scheduled = "in.pala.v2" in jobs_out and "SystemJobService" in jobs_out
+            xml_6_post_toggle = dump_ui_xml(serial)
             # Test on-device Mark read toggle if an informational entry exists
-            toggled_read = tap_match(serial, xml_6, exact_text="Mark read", wait_s=1.2)
+            toggled_read = tap_match(serial, xml_6_post_toggle, exact_text="Mark read", wait_s=1.2)
             # Tap central Listen button while on Alerts
-            tap_match(serial, xml_6, exact_text="Listen", wait_s=1.5)
+            tap_match(serial, xml_6_post_toggle, exact_text="Listen", wait_s=1.5)
             screencap(serial, SHOT_DIR / "06_alerts.png")
             print(
                 "6. Alerts captured, bell=", tapped_bell,
                 "informational_shown=", "Informational update" in xml_6,
                 "no_dev_buttons=", no_dev_buttons,
+                "notif_denied_ok=", notif_denied_shown,
+                "notif_enabled_ok=", notif_enabled_ok,
+                "wm_scheduled=", wm_scheduled,
                 "toggled_read=", toggled_read,
             )
 
-            # 7. Switch manually to Harsawa Bara -> verify Home, Research (unavailable + Churu case link), Market, Alerts
-            xml_6_post = dump_ui_xml(serial)
-            tapped_home = tap_match(serial, xml_6_post, exact_text="Home", wait_s=2.0)
+            # 6b. Test private persistence across force-stop & restart + isolated debug notification tap -> opens Alerts
+            adb_run(serial, "shell", "am", "force-stop", "in.pala.v2")
+            adb_run(serial, "shell", "am", "start", "-W", "-n", "in.pala.v2/.MainActivity")
+            time.sleep(3.5)
+            xml_restarted = dump_ui_xml(serial)
+            persisted_churu = "Churu" in xml_restarted
+            # Trigger clearly labelled isolated debug cold notification (never affects LIVE data)
+            adb_run(serial, "shell", "am", "start", "-n", "in.pala.v2/.MainActivity", "--ez", "debug_cold_demo", "true")
+            time.sleep(1.5)
+            adb_run(serial, "shell", "cmd", "statusbar", "expand-notifications", check=False)
+            time.sleep(1.5)
+            xml_shade = dump_ui_xml(serial)
+            screencap(serial, SHOT_DIR / "09_debug_notification_shade.png")
+            tapped_notif = tap_match(serial, xml_shade, text_contains="DEBUG DEMO", wait_s=3.0)
+            if not tapped_notif:
+                adb_run(serial, "shell", "cmd", "statusbar", "collapse", check=False)
+                time.sleep(1.0)
+            xml_from_notif = dump_ui_xml(serial)
+            opened_alerts_from_notif = "Informational update" in xml_from_notif
+            screencap(serial, SHOT_DIR / "10_opened_from_notification.png")
+            print(
+                "6b. Restart & notification tap:",
+                "persisted_churu=", persisted_churu,
+                "tapped_debug_notif=", tapped_notif,
+                "opened_alerts=", opened_alerts_from_notif,
+            )
+
+            # 6c. Test airplane mode offline safety briefly
+            adb_run(serial, "shell", "cmd", "connectivity", "airplane-mode", "enable", check=False)
+            time.sleep(2.0)
+            adb_run(serial, "shell", "cmd", "connectivity", "airplane-mode", "disable", check=False)
+            time.sleep(3.0)
+
+            # 7. Switch manually to Harsawa Bara -> verify Home, Research (unavailable + Churu case link)
+            xml_pre_hb = dump_ui_xml(serial)
+            tapped_home = tap_match(serial, xml_pre_hb, exact_text="Home", wait_s=2.0)
             xml_home_again = dump_ui_xml(serial)
             tapped_change = tap_match(serial, xml_home_again, exact_text="Change location", wait_s=2.0)
             xml_reset = dump_ui_xml(serial)

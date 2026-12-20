@@ -44,11 +44,24 @@ class FakeDynamoTable:
         self.table_status = "ACTIVE"
         self.put_calls = 0
 
-    def put_item(self, Item: dict, ConditionExpression: str | None = None) -> dict:  # noqa: N803
+    def put_item(
+        self,
+        Item: dict,  # noqa: N803
+        ConditionExpression: str | None = None,  # noqa: N803
+        ExpressionAttributeValues: dict | None = None,  # noqa: N803
+    ) -> dict:
         self.put_calls += 1
         key = (Item["pk"], Item["sk"])
-        if ConditionExpression and "attribute_not_exists(pk)" in ConditionExpression:
-            if key in self.items:
+        if ConditionExpression and key in self.items:
+            existing = self.items[key]
+            if "assessment_state IN (:warm, :stale)" in ConditionExpression and ExpressionAttributeValues:
+                allowed = {
+                    ExpressionAttributeValues.get(":warm"),
+                    ExpressionAttributeValues.get(":stale"),
+                }
+                if existing.get("assessment_state") not in allowed:
+                    raise FakeConditionError("ConditionalCheckFailedException")
+            elif "attribute_not_exists(pk)" in ConditionExpression:
                 raise FakeConditionError("ConditionalCheckFailedException")
         self.items[key] = dict(Item)
         return {"ResponseMetadata": {"HTTPStatusCode": 200}}
@@ -137,6 +150,8 @@ class CloudPhase4AHardeningTests(unittest.TestCase):
         self.assertIn("NoEcho: true", raw)
         self.assertIn("PALA_LIVE_ALERTS_ENABLED: 'false'", raw)
         self.assertIn("Path: /api/insights/churu", raw)
+        self.assertIn("cron(30 0,8,16 * * ? *)", raw)
+        self.assertIn("ScheduleExpressionTimezone: Asia/Kolkata", raw)
         self.assertIn("ThrottlingBurstLimit: 20", raw)
         self.assertIn("ThrottlingRateLimit: 10", raw)
         self.assertIn("Timeout: 120", raw)
@@ -286,6 +301,30 @@ class CloudPhase4AHardeningTests(unittest.TestCase):
             ),
             api_key_override="CLOUD_SECRET_TEST",
         )
+        # First warm run -> NO_COLD_SIGNAL_ABOVE_5C must NOT create an alert row,
+        # and subsequent cold run on same night MUST succeed and deduplicate thereafter!
+        warm_pts, _ = _build_paired_points(now_utc, lambda _m, _i: 8.2, fetched_at=now_utc)
+        warm_job = run_churu_weather_job(
+            table=table,
+            seven_model_fetcher=lambda **_kw: (warm_pts, []),
+            point_weather_fetcher=lambda **_kw: {
+                "current_temperature_c": 22.0,
+                "current_observed_time_utc": "2026-12-20T10:00:00Z",
+                "tonight_min_c": 8.2,
+                "fetched_at_utc": now_utc.isoformat().replace("+00:00", "Z"),
+                "source": "Open-Meteo ECMWF IFS",
+            },
+            market_fetcher=lambda district=None: {
+                **fake_market,
+                "checked_at_utc": now_utc.isoformat().replace("+00:00", "Z"),
+            },
+            now_utc=now_utc,
+        )
+        self.assertEqual(warm_job["state"], "NO_COLD_SIGNAL_ABOVE_5C")
+        self.assertFalse(warm_job["alert_created"])
+        self.assertFalse(warm_job["market_skipped_cached"])
+
+        # Subsequent cold run same night succeeds and skips redundant AGMARKNET while cache < 12h
         job1 = run_churu_weather_job(
             table=table,
             seven_model_fetcher=lambda **_kw: (cloud_pts, []),
@@ -296,17 +335,16 @@ class CloudPhase4AHardeningTests(unittest.TestCase):
                 "fetched_at_utc": now_utc.isoformat().replace("+00:00", "Z"),
                 "source": "Open-Meteo ECMWF IFS",
             },
-            market_fetcher=lambda district=None: {
-                **fake_market,
-                "checked_at_utc": now_utc.isoformat().replace("+00:00", "Z"),
-            },
-            now_utc=now_utc,
+            market_fetcher=lambda **_kw: (_ for _ in ()).throw(AssertionError("Redundant AGMARKNET call!")),
+            market_bundle_fetcher=lambda **_kw: (_ for _ in ()).throw(AssertionError("Redundant AGMARKNET call!")),
+            now_utc=now_utc + timedelta(hours=2),
         )
         self.assertTrue(job1["alert_created"])
+        self.assertTrue(job1["market_skipped_cached"])
         self.assertEqual(job1["pilot_saved_count"], 6)
-        self.assertGreaterEqual(job1["market_saved_count"], 5)
+        self.assertEqual(job1["market_saved_count"], 0)
 
-        # Second run same night must deduplicate LIVE alert
+        # Second cold run same night must deduplicate LIVE alert and still skip redundant AGMARKNET
         job2 = run_churu_weather_job(
             table=table,
             seven_model_fetcher=lambda **_kw: (cloud_pts, []),
@@ -317,13 +355,12 @@ class CloudPhase4AHardeningTests(unittest.TestCase):
                 "fetched_at_utc": now_utc.isoformat().replace("+00:00", "Z"),
                 "source": "Open-Meteo ECMWF IFS",
             },
-            market_fetcher=lambda district=None: {
-                **fake_market,
-                "checked_at_utc": now_utc.isoformat().replace("+00:00", "Z"),
-            },
-            now_utc=now_utc,
+            market_fetcher=lambda **_kw: (_ for _ in ()).throw(AssertionError("Redundant AGMARKNET call!")),
+            market_bundle_fetcher=lambda **_kw: (_ for _ in ()).throw(AssertionError("Redundant AGMARKNET call!")),
+            now_utc=now_utc + timedelta(hours=4),
         )
         self.assertFalse(job2["alert_created"])
+        self.assertTrue(job2["market_skipped_cached"])
         puts_before_gets = table.put_calls
 
         # Public GET endpoints MUST serve persisted data with ZERO upstream HTTP calls
@@ -455,6 +492,7 @@ class CloudPhase4AHardeningTests(unittest.TestCase):
         )
         self.assertTrue(res["ok"])
         self.assertEqual(res["state"], "INCOMPLETE_OR_STALE_FORECAST")
+        self.assertFalse(res["alert_created"])
         self.assertEqual(res["pilot_saved_count"], 0)
         self.assertGreaterEqual(res["market_saved_count"], 1)
 
